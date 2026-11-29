@@ -89,7 +89,7 @@ class LoginScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'Sua conta e os territórios disponíveis são confirmados pelo sistema da sua congregação.',
+                    'Seu acesso é confirmado pela sua congregação.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                       height: 1.45,

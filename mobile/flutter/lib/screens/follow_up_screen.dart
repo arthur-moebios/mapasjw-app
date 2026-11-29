@@ -6,13 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/mobile_api.dart';
 import '../models/follow_up.dart';
 import '../state/mobile_app_controller.dart';
+import '../theme/app_colors.dart';
 import 'outing_work_screen.dart';
 
-/// Cores dos três estados (as mesmas da web): pendente vermelho, em andamento
-/// laranja e concluído verde.
-const Color followUpPendingColor = Color(0xFFB3261E);
-const Color followUpProgressColor = Color(0xFFD98A00);
-const Color followUpDoneColor = Color(0xFF196B24);
+/// Cores dos três estados: pendente cinza (vazio), em andamento âmbar (pede
+/// ação) e concluído no tom principal (neutro). Vermelho só para erro.
+const Color followUpPendingColor = AppColors.gray;
+const Color followUpProgressColor = AppColors.amberStrong;
+const Color followUpDoneColor = AppColors.primary;
 
 Color followUpStateColor(CoverageState state) => switch (state) {
   CoverageState.pending => followUpPendingColor,
@@ -21,15 +22,7 @@ Color followUpStateColor(CoverageState state) => switch (state) {
 };
 
 /// Uma cor por dia da semana (domingo a sábado) para ler a disponibilidade.
-const List<Color> followUpWeekdayColors = <Color>[
-  Color(0xFFC2410C),
-  Color(0xFF2563EB),
-  Color(0xFF059669),
-  Color(0xFF7C3AED),
-  Color(0xFFD97706),
-  Color(0xFFDB2777),
-  Color(0xFF0E7490),
-];
+const List<Color> followUpWeekdayColors = AppColors.weekdays;
 
 String _formatDate(String? iso) {
   if (iso == null || iso.length < 10) return '—';
@@ -297,14 +290,14 @@ class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
           _boardColumn(
             d,
             'Trabalho mais antigo',
-            'Os há mais tempo sem passagem ou conclusão, de qualquer tipo.',
+            'Há mais tempo sem passagem ou conclusão.',
             d.board.oldest,
             canRegister,
           ),
           _boardColumn(
             d,
             'Iniciados sem finalizar',
-            'Têm início (ou passagens) neste ano e nenhuma conclusão: confira se faltou marcar como concluído.',
+            'Com início neste ano e sem conclusão.',
             d.board.unfinished,
             canRegister,
             highlight: true,
@@ -537,9 +530,8 @@ class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
         item.title,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: Theme.of(
-          context,
-        ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+        style: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(fontWeight: FontWeight.w600),
       ),
       subtitle: details.isEmpty
           ? null
@@ -1366,8 +1358,7 @@ class _AvailabilityTabState
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
         children: [
           Text(
-            'Dias e períodos em que cada dirigente pode dirigir saída: M manhã, T tarde, N noite. '
-            'Dirigente sem marca ainda não informou a disponibilidade.',
+            'M manhã · T tarde · N noite. Sem marca: ainda não informou.',
             style: theme.textTheme.bodySmall,
           ),
           if (!info.enabled)

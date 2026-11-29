@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/mobile_models.dart';
+import '../theme/app_colors.dart';
 
 /// Resumo compacto da situação de um cartão: situação, abertura, conclusão,
 /// quem concluiu e, se houver, a conclusão forçada com a observação.
@@ -47,18 +48,17 @@ class TerritorySituationSummary extends StatelessWidget {
   final String? completionNote;
 
   static Color colorFor(String situation) => switch (situation) {
-    'em_andamento' => const Color(0xFFB4531F),
-    'concluido' => const Color(0xFF196B24),
-    _ => const Color(0xFF156082),
+    'em_andamento' => AppColors.mapInProgress,
+    'concluido' => AppColors.mapDone,
+    _ => AppColors.mapAvailable,
   };
 
   @override
   Widget build(BuildContext context) {
     final color = colorFor(situation);
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final style = Theme.of(
-      context,
-    ).textTheme.bodySmall?.copyWith(color: muted, height: 1.4);
+    final style = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(color: muted, height: 1.4);
     final concluded = concludedAt != null
         ? 'Concluído em ${formatDatePtBr(concludedAt)}'
               '${concludedBy == null ? '' : ' por $concludedBy'}'
@@ -80,10 +80,8 @@ class TerritorySituationSummary extends StatelessWidget {
               ),
               child: Text(
                 situationLabel,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: color, fontWeight: FontWeight.w700),
               ),
             ),
             if (forcedCompletion)
@@ -298,7 +296,7 @@ class TerritoryDetailsBody extends StatelessWidget {
                   location.worked
                       ? Icons.check_circle_rounded
                       : Icons.radio_button_unchecked_rounded,
-                  color: location.worked ? const Color(0xFF196B24) : muted,
+                  color: location.worked ? AppColors.primary : muted,
                 ),
                 title: Text(
                   location.name,
@@ -337,8 +335,8 @@ class TerritoryDetailsBody extends StatelessWidget {
                       ? Icons.autorenew_rounded
                       : Icons.task_alt_rounded,
                   color: cycle.closedAt == null
-                      ? const Color(0xFFB4531F)
-                      : const Color(0xFF196B24),
+                      ? AppColors.amber
+                      : AppColors.primary,
                 ),
                 title: Text(
                   'Aberto em ${formatDatePtBr(cycle.openedAt)} → '

@@ -75,7 +75,29 @@ Map<String, dynamic> _programacoesJson({bool empty = false}) => {
                 'second_person': 'Sicrano',
                 'order': 1,
               },
-              {'id': 102, 'part_id': null, 'label': 'Presidente', 'person': 'Ciclano'},
+              {
+                'id': 102,
+                'part_id': null,
+                'label': 'Presidente',
+                'person': 'Ciclano',
+              },
+              {
+                'id': 103,
+                'part_id': 11,
+                'label': 'Estudante',
+                'room': 'Sala B',
+                'person': 'MARTA T. DE EXEMPLO',
+                'second_person': 'RUTE MODELO J. DA SILVA',
+                'order': 2,
+              },
+              {
+                'id': 104,
+                'part_id': 10,
+                'label': 'Orador',
+                'room': 'Principal',
+                'person': 'PEDRO T. DE EXEMPLO',
+                'order': 2,
+              },
             ],
             'outside_talks': [],
           },
@@ -112,6 +134,7 @@ Map<String, dynamic> _calendarJson({bool empty = false}) => {
             'today': false,
             'past': false,
             'open_slots': 1,
+            'holiday': 'Dia de Teste',
             'shifts': [
               {
                 'key': 'a',
@@ -134,10 +157,21 @@ Map<String, dynamic> _calendarJson({bool empty = false}) => {
                     'free_time': false,
                     'start': '09:00',
                     'end': '11:00',
+                    'partner': 'Joana',
                   },
                 ],
               },
             ],
+          },
+          {
+            'date': '2026-11-30',
+            'in_month': true,
+            'today': false,
+            'past': false,
+            'open_slots': 0,
+            'opens_at': '2026-11-20',
+            'holiday': null,
+            'shifts': [],
           },
         ],
 };
@@ -223,13 +257,17 @@ void main() {
     test('parse defensively', () {
       final month = ProgramacoesMonth.fromJson(_programacoesJson());
       final meeting = month.meetings.single;
-      expect(meeting.assignmentsFor(11).single.people, 'Beltrano · Sicrano');
+      expect(meeting.assignmentsFor(11).first.people, 'Beltrano · Sicrano');
+      expect(meeting.assignmentsFor(11), hasLength(2));
       expect(meeting.generalAssignments.single.label, 'Presidente');
       expect(ProgramacoesMonth.fromJson(const {}).isEmpty, isTrue);
       expect(CartCalendar.fromJson(const {}).days, isEmpty);
       expect(CartMySignups.fromJson(const {}).linked, isFalse);
       expect(FieldLocationsPage.fromJson(const {}).locations, isEmpty);
-      final shift = CartShift.fromJson(const {'key': 'x', 'people': [{}]});
+      final shift = CartShift.fromJson(const {
+        'key': 'x',
+        'people': [{}],
+      });
       expect(shift.people.single.firstName, isNull);
     });
   });
@@ -276,7 +314,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('Pessoas'), findsOneWidget);
-      expect(find.text('Programações'), allowed ? findsOneWidget : findsNothing);
+      expect(
+        find.text('Programações'),
+        allowed ? findsOneWidget : findsNothing,
+      );
       expect(find.text('Carrinho'), allowed ? findsOneWidget : findsNothing);
       expect(
         find.text('Locais de campo'),
@@ -303,15 +344,35 @@ void main() {
     expect(find.text('Faça seu melhor no ministério'), findsOneWidget);
     expect(find.text('Nossa Vida Cristã'), findsOneWidget);
     expect(find.textContaining('Joias espirituais'), findsOneWidget);
-    expect(find.text('Orador: Fulano de Tal'), findsOneWidget);
-    expect(find.text('Estudante: Beltrano · Sicrano'), findsOneWidget);
-    expect(find.text('Presidente: Ciclano'), findsOneWidget);
+    // Papéis gerais primeiro, com o nome embaixo; nas partes só o nome.
+    expect(find.text('Presidente'), findsOneWidget);
+    expect(find.text('Ciclano'), findsOneWidget);
+    expect(find.text('Fulano de Tal'), findsOneWidget);
+    expect(find.text('Beltrano + Sicrano'), findsOneWidget);
+    // Maiúsculas viram Title Case; a Sala B é chip e a Principal não aparece.
+    expect(
+      find.text('Marta T. de Exemplo + Rute Modelo J. da Silva'),
+      findsOneWidget,
+    );
+    expect(find.text('Pedro T. de Exemplo'), findsOneWidget);
+    expect(find.text('MARTA T. DE EXEMPLO'), findsNothing);
+    expect(find.text('Sala B'), findsOneWidget);
+    expect(find.text('Principal'), findsNothing);
+    final presidente = tester.getTopLeft(find.text('Presidente')).dy;
+    final joias = tester
+        .getTopLeft(find.textContaining('Joias espirituais'))
+        .dy;
+    expect(presidente, lessThan(joias));
 
     await tester.tap(find.byTooltip('Próximo mês'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('AVA'));
     await tester.pumpAndSettle();
-    expect(fake.requested, ['reunioes|null', 'reunioes|2026-12', 'ava|2026-12']);
+    expect(fake.requested, [
+      'reunioes|null',
+      'reunioes|2026-12',
+      'ava|2026-12',
+    ]);
   });
 
   testWidgets('programacoes empty and error states', (tester) async {
@@ -357,6 +418,8 @@ void main() {
             'start': '09:00',
             'end': '11:00',
             'spot': {'id': 1, 'name': 'Praça Central', 'address': 'Rua A'},
+            'partner': 'Joana',
+            'holiday': 'Dia de Teste',
           },
         ],
       },
@@ -365,14 +428,74 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('novembro de 2026'), findsOneWidget);
-    expect(find.text('Praça Central · 09:00–11:00'), findsOneWidget);
-    expect(find.text('TPL · Parcial · 1/2'), findsOneWidget);
+    // Bloco do dia: "QUI 12", medidor e feriado em chip.
+    expect(find.text('QUI'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
+    expect(find.text('Dia de Teste'), findsOneWidget);
+    expect(find.text('PRAÇA CENTRAL'), findsOneWidget);
+    expect(find.text('09:00'), findsOneWidget);
     expect(find.text('Maria'), findsOneWidget);
+    // Só uma pessoa em turno de duas vagas: chip âmbar "vaga".
+    expect(find.text('vaga'), findsOneWidget);
+    // Dia ainda fechado mostra quando abre.
+    expect(find.text('Abre em sex, 20 nov'), findsOneWidget);
 
-    await tester.tap(find.text('Minhas inscrições'));
+    await tester.tap(find.text('Minhas marcações'));
     await tester.pumpAndSettle();
     expect(find.text('Aprovada'), findsOneWidget);
     expect(find.textContaining('Rua A'), findsOneWidget);
+    expect(find.text('com Joana'), findsOneWidget);
+    expect(find.text('Dia de Teste'), findsOneWidget);
+  });
+
+  testWidgets('cart signups say which weekday repeats', (tester) async {
+    final fake = _Fake(
+      MobileAppState(canViewCart: true, selectedCongregationId: 17),
+      calendar: _calendarJson(empty: true),
+      signups: {
+        'linked': true,
+        'signups': [
+          {'id': 1, 'status': 'pendente', 'weekly': true, 'weekday': 1},
+          {'id': 2, 'status': 'aprovada', 'weekly': true, 'weekday': null},
+        ],
+      },
+    );
+    await tester.pumpWidget(_app(fake, const CartScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Minhas marcações'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Toda segunda'), findsOneWidget);
+    expect(find.textContaining('Toda semana'), findsOneWidget);
+    expect(find.textContaining('· 1'), findsNothing);
+  });
+
+  testWidgets('cart search by name ignores accents and counts', (tester) async {
+    tester.view.physicalSize = const Size(430, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fake = _Fake(
+      MobileAppState(canViewCart: true, selectedCongregationId: 17),
+      calendar: _calendarJson(),
+      signups: {'linked': true, 'signups': []},
+    );
+    await tester.pumpWidget(_app(fake, const CartScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'MARÍA');
+    await tester.pump();
+    expect(find.text('1 turno'), findsOneWidget);
+    expect(find.text('Maria'), findsOneWidget);
+    // O parceiro da dupla também é achado.
+    await tester.enterText(find.byType(TextField), 'joana');
+    await tester.pump();
+    expect(find.text('1 turno'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pump();
+    expect(find.text('Nenhum turno com esse nome'), findsOneWidget);
+    expect(find.text('Maria'), findsNothing);
   });
 
   testWidgets('cart warns when account has no linked publisher', (
@@ -387,7 +510,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nenhum turno neste mês'), findsOneWidget);
 
-    await tester.tap(find.text('Minhas inscrições'));
+    await tester.tap(find.text('Minhas marcações'));
     await tester.pumpAndSettle();
     expect(find.text('Conta sem publicador vinculado'), findsOneWidget);
   });
@@ -416,7 +539,12 @@ void main() {
 
     final locations = {
       'locations': [
-        {'id': 1, 'name': 'Salão do Reino', 'address': 'Rua B, 10', 'active': true},
+        {
+          'id': 1,
+          'name': 'Salão do Reino',
+          'address': 'Rua B, 10',
+          'active': true,
+        },
         {'id': 2, 'name': 'Praça Velha', 'active': false},
       ],
       'permissions': {'can_manage': true},

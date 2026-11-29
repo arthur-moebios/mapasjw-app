@@ -276,9 +276,9 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                           day,
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                         ),
                       ),
@@ -655,10 +655,9 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Cadastre os dias e horários que se repetem. Depois escolha um período para criar as saídas no calendário.',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          'Dias e horários que se repetem; depois crie as saídas de um período.',
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         if (calendar.canManage) ...[
           const SizedBox(height: 12),
@@ -697,9 +696,8 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                 ),
                 title: Text(
                   pattern.name.isEmpty ? pattern.description : pattern.name,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
                   [
@@ -758,10 +756,9 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
         ),
         const SizedBox(height: 5),
         Text(
-          'Histórico do ano de serviço. Esses registros vêm da integração existente e são consultados no app.',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          'Histórico do ano de serviço.',
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
         if (data != null && data.availableYears.isNotEmpty)
@@ -820,16 +817,15 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
             (designation) => Card(
               child: ListTile(
                 leading: CircleAvatar(
-                  backgroundColor: Theme.of(
-                    context,
-                  ).colorScheme.primaryContainer,
+                  backgroundColor: Theme.of(context)
+                      .colorScheme
+                      .primaryContainer,
                   child: Text(designation.territoryNumber.split('.').first),
                 ),
                 title: Text(
                   'Território ${designation.territoryNumber}',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
                   [
@@ -2210,9 +2206,8 @@ class _InfoPill extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
     decoration: BoxDecoration(
-      color: Theme.of(
-        context,
-      ).colorScheme.surfaceContainerHighest.withValues(alpha: .7),
+      color: Theme.of(context).colorScheme.surfaceContainerHighest
+          .withValues(alpha: .7),
       borderRadius: BorderRadius.circular(20),
     ),
     child: Row(

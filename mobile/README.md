@@ -61,6 +61,17 @@ este roteiro completo:
 Rollback: espelhe um `ref` anterior com o script e publique-o com uma versão
 maior (a publicação rejeita versões fora de ordem).
 
+## Carrinho: Designar por dia e lembretes
+
+Com `can_manage_cart` (`tpl.manage`) no bootstrap, a tela Carrinho ganha
+**Designar**: faixa de dias, turnos do TPE e assentos, com pessoa e acompanhante
+(`GET /api/mobile/cart/assign/{days,day,candidates}`, `POST /cart/assign`,
+`DELETE /cart/assign/{id}`). A dupla de sexos diferentes sem casamento responde
+409 com `confirm`; reenviar com `confirm_pair` autoriza o par. Cada assento traz
+`reminder` com o link `wa.me` e o texto prontos (só para quem gerencia); o app
+abre o WhatsApp e nada é enviado pelo servidor. Servidor sem esses campos
+continua atendido.
+
 ## Saídas de campo, "Onde foi trabalhado?" e locais
 
 O app segue o modelo unificado do sistema: só existem cartões de rua; os

@@ -4,6 +4,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'cart.dart' show titleCaseName;
+
 int? _intOrNull(Object? value) => value is num ? value.toInt() : null;
 
 int _int(Object? value) => value is num ? value.toInt() : 0;
@@ -162,6 +164,23 @@ class ProgramacaoAssignment {
     final names = [person, secondPerson].whereType<String>().toList();
     return names.isEmpty ? null : names.join(' · ');
   }
+
+  /// Nome do titular para exibição: o servidor pode mandar TUDO EM MAIÚSCULAS.
+  String? get displayPerson => person == null ? null : titleCaseName(person!);
+
+  String? get displaySecond =>
+      secondPerson == null ? null : titleCaseName(secondPerson!);
+
+  /// "Sala B" quando for o caso; a sala Principal não aparece.
+  String? get displayRoom {
+    final value = room;
+    if (value == null) return null;
+    final key = normalizeSectionKey(value);
+    if (key.isEmpty || key == 'principal' || key == 'sala_principal') {
+      return null;
+    }
+    return titleCaseName(value);
+  }
 }
 
 class ProgramacaoOutsideTalk {
@@ -223,12 +242,12 @@ class ProgramacaoMeeting {
       event: event is String ? _text(event) : null,
       parts: _maps(json['parts']).map(ProgramacaoPart.fromJson).toList()
         ..sort((a, b) => a.order.compareTo(b.order)),
-      assignments: _maps(
-        json['assignments'],
-      ).map(ProgramacaoAssignment.fromJson).toList(growable: false),
-      outsideTalks: _maps(
-        json['outside_talks'],
-      ).map(ProgramacaoOutsideTalk.fromJson).toList(growable: false),
+      assignments: _maps(json['assignments'])
+          .map(ProgramacaoAssignment.fromJson)
+          .toList(growable: false),
+      outsideTalks: _maps(json['outside_talks'])
+          .map(ProgramacaoOutsideTalk.fromJson)
+          .toList(growable: false),
     );
   }
 
@@ -265,9 +284,9 @@ class AvaDay {
   factory AvaDay.fromJson(Map<String, dynamic> json) => AvaDay(
     date: _text(json['date']),
     meetingType: _text(json['meeting_type']),
-    assignments: _maps(
-      json['assignments'],
-    ).map(ProgramacaoAssignment.fromJson).toList(growable: false),
+    assignments: _maps(json['assignments'])
+        .map(ProgramacaoAssignment.fromJson)
+        .toList(growable: false),
   );
 
   final String? date;
@@ -319,15 +338,13 @@ class ProgramacoesMonth {
         month: _text(json['month']) ?? '',
         previousMonth: _text(json['previous_month']),
         nextMonth: _text(json['next_month']),
-        meetings: _maps(
-          json['meetings'],
-        ).map(ProgramacaoMeeting.fromJson).toList(growable: false),
-        ava: _maps(
-          json['ava'],
-        ).map(AvaDay.fromJson).toList(growable: false),
-        cleaning: _maps(
-          json['cleaning'],
-        ).map(CleaningEntry.fromJson).toList(growable: false),
+        meetings: _maps(json['meetings'])
+            .map(ProgramacaoMeeting.fromJson)
+            .toList(growable: false),
+        ava: _maps(json['ava']).map(AvaDay.fromJson).toList(growable: false),
+        cleaning: _maps(json['cleaning'])
+            .map(CleaningEntry.fromJson)
+            .toList(growable: false),
       );
 
   final String type;

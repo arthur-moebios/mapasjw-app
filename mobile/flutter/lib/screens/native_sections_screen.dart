@@ -19,6 +19,7 @@ import 'map_point_sheets.dart';
 import 'maps_config_gate.dart';
 import 'territory_details_sheet.dart';
 import '../state/mobile_app_controller.dart';
+import '../theme/app_colors.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({
@@ -62,8 +63,7 @@ class DashboardScreen extends ConsumerWidget {
           const _SectionMessage(
             icon: Icons.apartment_rounded,
             title: 'Escolha uma congregação',
-            message:
-                'As estatísticas individuais aparecem depois que você escolhe uma congregação.',
+            message: 'As estatísticas individuais aparecem depois que você escolhe uma congregação.',
           ),
         ],
       );
@@ -91,14 +91,15 @@ class DashboardScreen extends ConsumerWidget {
             'Estatísticas',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
-          const SizedBox(height: 4),
-          Text(
-            state.selectedCongregation?.name ??
-                'Acompanhe o andamento da congregação.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+          if (state.selectedCongregation?.name != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              state.selectedCongregation!.name,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
+          ],
           if (state.isSuperAdmin) ...[
             const SizedBox(height: 16),
             _CircuitOverviewEntry(onTap: onOpenCircuitOverview),
@@ -116,9 +117,8 @@ class DashboardScreen extends ConsumerWidget {
               onStart: () async {
                 final message = await controller.startAutomaticRoute();
                 if (!context.mounted || message == null) return;
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(message)));
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text(message)));
               },
               onStop: controller.stopRoute,
               onOpenCards: () => onNavigate('Cartões'),
@@ -184,8 +184,7 @@ class DashboardScreen extends ConsumerWidget {
                 child: _SectionMessage(
                   icon: Icons.query_stats_rounded,
                   title: 'Ainda sem estatísticas',
-                  message:
-                      'Não há dados disponíveis para as áreas que sua conta pode consultar.',
+                  message: 'Não há dados disponíveis para as áreas que sua conta pode consultar.',
                 ),
               ),
             if (summary.generatedAt != null) ...[
@@ -296,9 +295,8 @@ class _DashboardRouteRecorderCard extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         description,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.onSurfaceVariant),
                       ),
                     ],
                   ),
@@ -578,9 +576,8 @@ class _DashboardTodayOutingTile extends StatelessWidget {
                   outing.location == null
                       ? 'Defina um local para identificar os cartões.'
                       : 'Nenhum cartão em aberto está associado a este local.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.onSurfaceVariant),
                 )
               else
                 Wrap(
@@ -762,10 +759,8 @@ class _DashboardStatusBadge extends StatelessWidget {
     ),
     child: Text(
       label,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: color,
-        fontWeight: FontWeight.w700,
-      ),
+      style: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(color: color, fontWeight: FontWeight.w700),
     ),
   );
 }
@@ -889,9 +884,8 @@ class _DashboardTerritoryCard extends StatelessWidget {
     child: Text(
       'Os limites e indicadores de cobertura pertencem ao cadastro antigo. '
       'O andamento atual é acompanhado pelos cartões de rua.',
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     ),
   );
 }
@@ -1005,15 +999,13 @@ class _DashboardNumber extends StatelessWidget {
     children: [
       Text(
         '$value',
-        style: Theme.of(
-          context,
-        ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        style: Theme.of(context).textTheme.titleLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
       ),
       Text(
         label,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
     ],
   );
@@ -1047,8 +1039,7 @@ class _LettersScreenState extends ConsumerState<LettersScreen> {
       return const _SectionMessage(
         icon: Icons.apartment_rounded,
         title: 'Escolha uma congregação',
-        message:
-            'Selecione uma congregação para consultar as cartas e os endereços.',
+        message: 'Selecione uma congregação para consultar as cartas e os endereços.',
       );
     }
     if (!state.canViewLetters) {
@@ -1378,9 +1369,8 @@ class _CondominiumListCard extends StatelessWidget {
                     condominium.address,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -1444,9 +1434,8 @@ class _CondominiumListCard extends StatelessWidget {
                     '${condominium.deliveredCount} de $count entregues${condominium.campaignName == null ? '' : ' · ${condominium.campaignName}'}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ],
               ],
@@ -1491,10 +1480,8 @@ class _LetterInfoBadge extends StatelessWidget {
             const SizedBox(width: 5),
             Text(
               label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: color,
-                fontWeight: FontWeight.w600,
-              ),
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: color, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -1985,8 +1972,7 @@ class _StreetCardsScreenState extends ConsumerState<StreetCardsScreen> {
               child: _SectionMessage(
                 icon: Icons.route_outlined,
                 title: 'Nenhum cartão de rua disponível',
-                message:
-                    'Os cartões cadastrados para esta congregação aparecerão aqui.',
+                message: 'Os cartões cadastrados para esta congregação aparecerão aqui.',
               ),
             ),
           if (state.streetCards.isNotEmpty && filteredCards.isEmpty)
@@ -1995,8 +1981,7 @@ class _StreetCardsScreenState extends ConsumerState<StreetCardsScreen> {
               child: _SectionMessage(
                 icon: Icons.search_off_rounded,
                 title: 'Nenhum cartão encontrado',
-                message:
-                    'Tente outro nome de rua ou remova os filtros selecionados.',
+                message: 'Tente outro nome de rua ou remova os filtros selecionados.',
                 actionLabel: 'Limpar pesquisa e filtros',
                 onAction: _clearStreetCardFilters,
               ),
@@ -2476,7 +2461,7 @@ class _TerritoryMapImportSheetState extends State<_TerritoryMapImportSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Depois da análise, escolha os territórios desta congregação. Só ruas ainda não representadas serão acrescentadas aos cartões.',
+              'Escolha os territórios; só ruas novas entram nos cartões.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -2548,11 +2533,21 @@ class _TerritoryMapImportSheetState extends State<_TerritoryMapImportSheet> {
               maxLength: 2048,
             ),
             const SizedBox(height: 8),
-            Text(
-              'O mapa precisa estar compartilhado para qualquer pessoa com o link. Você pode colar a URL ou o código de incorporação. Links de rotas comuns não incluem polígonos.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Cole a URL ou o código de incorporação do mapa.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const HelpButton(
+                  title: 'Mapa compartilhado',
+                  message: 'O mapa precisa estar compartilhado para qualquer pessoa com o link. Links de rotas comuns não incluem polígonos.',
+                ),
+              ],
             ),
             if (_preview != null) ...[
               const SizedBox(height: 16),
@@ -2855,9 +2850,8 @@ class _StreetCardListItem extends StatelessWidget {
                   card.description,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: colors.onSurfaceVariant),
                 ),
               ],
               const Divider(height: 24),
@@ -2873,9 +2867,8 @@ class _StreetCardListItem extends StatelessWidget {
               if (visibleStreetNames.isEmpty)
                 Text(
                   'Nomes das ruas ainda não cadastrados.',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: colors.onSurfaceVariant),
                 )
               else
                 Wrap(
@@ -3425,9 +3418,8 @@ class _StreetCardDetailScreenState
                 const SizedBox(height: 12),
                 Card(
                   color: isTrackingThisCard || detail.canRecordRoute
-                      ? Theme.of(
-                          context,
-                        ).colorScheme.primaryContainer.withValues(alpha: 0.55)
+                      ? Theme.of(context).colorScheme.primaryContainer
+                            .withValues(alpha: 0.55)
                       : Theme.of(context).colorScheme.surfaceContainerHighest,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -3463,12 +3455,12 @@ class _StreetCardDetailScreenState
                         if (detail.originTerritoryId != null) ...[
                           const SizedBox(height: 8),
                           Text(
-                            'Referência legada: ${detail.summary.originTerritoryCode} · ${detail.summary.originTerritoryName}. A cobertura histórica do território continuará preservada.',
+                            'Referência legada: ${detail.summary.originTerritoryCode} · ${detail.summary.originTerritoryName}.',
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                           ),
                         ],
@@ -3508,9 +3500,9 @@ class _StreetCardDetailScreenState
                               label: const Text('Encerrar percurso'),
                               style: FilledButton.styleFrom(
                                 minimumSize: const Size.fromHeight(48),
-                                backgroundColor: Theme.of(
-                                  context,
-                                ).colorScheme.error,
+                                backgroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .error,
                               ),
                             ),
                           )
@@ -3566,9 +3558,9 @@ class _StreetCardDetailScreenState
                                 Expanded(
                                   child: Text(
                                     '${detail.testRoutePointsCount} ponto(s) de teste',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
                                   ),
                                 ),
                                 TextButton.icon(
@@ -3696,9 +3688,8 @@ class _StreetCardDetailScreenState
         .read(mobileAppControllerProvider.notifier)
         .startStreetCardRoute(widget.card.id, testMode: testMode);
     if (message != null && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -3709,7 +3700,7 @@ class _StreetCardDetailScreenState
         icon: const Icon(Icons.delete_outline_rounded),
         title: const Text('Limpar percurso de teste?'),
         content: Text(
-          'Serão apagados somente ${detail.testRoutePointsCount} ponto(s) de teste deste cartão. Percursos reais e outros cartões serão preservados.',
+          'Apaga só os ${detail.testRoutePointsCount} ponto(s) de teste deste cartão. Percursos reais ficam.',
         ),
         actions: [
           TextButton(
@@ -3729,9 +3720,8 @@ class _StreetCardDetailScreenState
         .read(mobileAppControllerProvider.notifier)
         .clearStreetCardTestRoutePoints(widget.card.id);
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message ?? 'Teste limpo.')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message ?? 'Teste limpo.')));
     setState(() {
       _detail = ref
           .read(mobileAppControllerProvider.notifier)
@@ -4305,10 +4295,8 @@ class _LetterStatusBadge extends StatelessWidget {
     ),
     child: Text(
       label,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: color,
-        fontWeight: FontWeight.w700,
-      ),
+      style: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(color: color, fontWeight: FontWeight.w700),
     ),
   );
 }
@@ -4535,9 +4523,8 @@ class _ApartmentStatusTile extends StatelessWidget {
                             apartment.writtenBy!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(
-                              context,
-                            ).textTheme.labelSmall?.copyWith(fontSize: 7.5),
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(fontSize: 7.5),
                           ),
                       ],
                     ),

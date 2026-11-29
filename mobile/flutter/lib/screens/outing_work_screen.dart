@@ -9,6 +9,7 @@ import '../data/mobile_api.dart';
 import '../models/outing_work.dart';
 import '../state/mobile_app_controller.dart';
 import 'maps_config_gate.dart';
+import '../theme/app_colors.dart';
 
 /// Cores por cartão no mapa e na lista.
 const outingWorkPalette = <Color>[
@@ -511,11 +512,11 @@ class _OutingWorkScreenState extends ConsumerState<OutingWorkScreen> {
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-            if (card.isCompleted) const _Badge('concluído', Color(0xFF196B24)),
+            if (card.isCompleted) const _Badge('concluído', AppColors.primary),
             if (willComplete) _Badge('concluirá', color),
-            if (willReopen) const _Badge('reabrirá', Color(0xFFB45309)),
+            if (willReopen) const _Badge('reabrirá', AppColors.amber),
             if (coverage == OutingWorkCoverage.partial && !willReopen)
-              const _Badge('em andamento', Color(0xFF65736B)),
+              const _Badge('em andamento', AppColors.gray),
           ],
         ),
         children: [
@@ -571,7 +572,7 @@ class _OutingWorkScreenState extends ConsumerState<OutingWorkScreen> {
               subtitle: street.worked
                   ? const Text(
                       'já trabalhada neste ciclo',
-                      style: TextStyle(color: Color(0xFF196B24)),
+                      style: TextStyle(color: AppColors.primary),
                     )
                   : (street.meters > 0
                         ? Text(

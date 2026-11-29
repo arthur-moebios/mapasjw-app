@@ -288,6 +288,100 @@ class MobileApi {
     return CartMySignups.fromJson(response.data ?? const {});
   }
 
+  Future<List<AssignDaySummary>> cartAssignDays({
+    required String token,
+    required int congregationId,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/mobile/cart/assign/days',
+      options: _authenticated(token, congregationId),
+    );
+    return (response.data?['days'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => AssignDaySummary.fromJson(Map<String, dynamic>.from(m)))
+        .toList(growable: false);
+  }
+
+  Future<AssignDay> cartAssignDay({
+    required String token,
+    required int congregationId,
+    required String date,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/mobile/cart/assign/day',
+      queryParameters: {'date': date},
+      options: _authenticated(token, congregationId),
+    );
+    return AssignDay.fromJson(response.data ?? const {});
+  }
+
+  Future<List<AssignCandidate>> cartAssignCandidates({
+    required String token,
+    required int congregationId,
+    required int spotId,
+    required String date,
+    required String start,
+    required String end,
+    int? withPetitionId,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/mobile/cart/assign/candidates',
+      queryParameters: {
+        'spot_id': spotId,
+        'date': date,
+        'start': start,
+        'end': end,
+        'with': ?withPetitionId,
+      },
+      options: _authenticated(token, congregationId),
+    );
+    return (response.data?['people'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => AssignCandidate.fromJson(Map<String, dynamic>.from(m)))
+        .toList(growable: false);
+  }
+
+  /// Designa uma pessoa (e a dupla). 409 `confirm_pair` vira
+  /// [AssignNeedsConfirmation]; os demais erros seguem como [DioException].
+  Future<AssignResult> cartAssignSave({
+    required String token,
+    required int congregationId,
+    required Map<String, Object?> data,
+  }) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/mobile/cart/assign',
+        data: data,
+        options: _authenticated(token, congregationId),
+      );
+      return AssignResult.fromJson(response.data ?? const {});
+    } on DioException catch (error) {
+      final body = error.response?.data;
+      if (error.response?.statusCode == 409 &&
+          body is Map &&
+          body['code'] == 'confirm_pair') {
+        throw AssignNeedsConfirmation(
+          (body['confirm'] as String?) ??
+              (body['message'] as String?) ??
+              'Confirmar a dupla?',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<AssignResult> cartAssignRemove({
+    required String token,
+    required int congregationId,
+    required int signupId,
+  }) async {
+    final response = await _dio.delete<Map<String, dynamic>>(
+      '/mobile/cart/assign/$signupId',
+      options: _authenticated(token, congregationId),
+    );
+    return AssignResult.fromJson(response.data ?? const {});
+  }
+
   Future<FieldLocationsPage> fieldLocations({
     required String token,
     required int congregationId,

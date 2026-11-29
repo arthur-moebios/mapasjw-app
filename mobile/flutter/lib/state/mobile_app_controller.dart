@@ -66,6 +66,7 @@ class MobileAppState {
     this.canViewAttendance = false,
     this.canViewProgramacoes = false,
     this.canViewCart = false,
+    this.canManageCart = false,
     this.userId,
     this.userName = '',
     this.userEmail = '',
@@ -133,6 +134,9 @@ class MobileAppState {
   /// e `can_view_cart`; sem isso as entradas ficam ocultas.
   final bool canViewProgramacoes;
   final bool canViewCart;
+
+  /// `can_manage_cart` do bootstrap: libera "Designar por dia".
+  final bool canManageCart;
   final int? userId;
   final String userName;
   final String userEmail;
@@ -209,6 +213,7 @@ class MobileAppState {
     bool? canViewAttendance,
     bool? canViewProgramacoes,
     bool? canViewCart,
+    bool? canManageCart,
     int? userId,
     String? userName,
     String? userEmail,
@@ -295,6 +300,7 @@ class MobileAppState {
       canViewAttendance: canViewAttendance ?? this.canViewAttendance,
       canViewProgramacoes: canViewProgramacoes ?? this.canViewProgramacoes,
       canViewCart: canViewCart ?? this.canViewCart,
+      canManageCart: canManageCart ?? this.canManageCart,
       userId: userId ?? this.userId,
       userName: userName ?? this.userName,
       userEmail: userEmail ?? this.userEmail,
@@ -580,6 +586,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       canViewAttendance: bootstrap['can_view_attendance'] == true,
       canViewProgramacoes: bootstrap['can_view_programacoes'] == true,
       canViewCart: bootstrap['can_view_cart'] == true,
+      canManageCart: bootstrap['can_manage_cart'] == true,
       isMapsConfigured: !Platform.isIOS,
       selectedCongregationId: selectedId,
       congregations: congregations,
@@ -1095,6 +1102,69 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       );
     }
     return _api.cartMySignups(token: token, congregationId: congregationId);
+  }
+
+  (String, int) _cartManageSession() {
+    final current = state.requireValue;
+    final token = _token;
+    final congregationId = current.selectedCongregationId;
+    if (token == null || congregationId == null || !current.canManageCart) {
+      throw StateError('Você não tem acesso para designar no carrinho.');
+    }
+    return (token, congregationId);
+  }
+
+  Future<List<AssignDaySummary>> loadAssignDays() async {
+    final (token, congregationId) = _cartManageSession();
+    return _api.cartAssignDays(token: token, congregationId: congregationId);
+  }
+
+  Future<AssignDay> loadAssignDay(String date) async {
+    final (token, congregationId) = _cartManageSession();
+    return _api.cartAssignDay(
+      token: token,
+      congregationId: congregationId,
+      date: date,
+    );
+  }
+
+  Future<List<AssignCandidate>> loadAssignCandidates({
+    required int spotId,
+    required String date,
+    required String start,
+    required String end,
+    int? withPetitionId,
+  }) async {
+    final (token, congregationId) = _cartManageSession();
+    return _api.cartAssignCandidates(
+      token: token,
+      congregationId: congregationId,
+      spotId: spotId,
+      date: date,
+      start: start,
+      end: end,
+      withPetitionId: withPetitionId,
+    );
+  }
+
+  /// Designa e devolve o dia atualizado. Lança [AssignNeedsConfirmation] se o
+  /// servidor pedir confirmação da dupla.
+  Future<AssignResult> assignCartPerson(Map<String, Object?> data) async {
+    final (token, congregationId) = _cartManageSession();
+    return _api.cartAssignSave(
+      token: token,
+      congregationId: congregationId,
+      data: data,
+    );
+  }
+
+  Future<AssignResult> removeCartAssignment(int signupId) async {
+    final (token, congregationId) = _cartManageSession();
+    return _api.cartAssignRemove(
+      token: token,
+      congregationId: congregationId,
+      signupId: signupId,
+    );
   }
 
   Future<FieldLocationsPage> loadFieldLocations() async {

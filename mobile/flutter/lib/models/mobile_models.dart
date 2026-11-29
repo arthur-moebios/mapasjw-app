@@ -3,6 +3,7 @@ import 'package:latlong2/latlong.dart';
 
 import 'apartment_status_wizard.dart';
 import 'publication_citation.dart';
+import '../theme/app_colors.dart';
 
 class MobileDashboardSummary {
   const MobileDashboardSummary({
@@ -1593,9 +1594,9 @@ class Territory {
         };
 
   Color get color => switch (situation) {
-    'em_andamento' => const Color(0xFFB4531F),
-    'concluido' => const Color(0xFF196B24),
-    _ => const Color(0xFF156082),
+    'em_andamento' => AppColors.mapInProgress,
+    'concluido' => AppColors.mapDone,
+    _ => AppColors.mapAvailable,
   };
 
   factory Territory.fromJson(Map<String, dynamic> json) {

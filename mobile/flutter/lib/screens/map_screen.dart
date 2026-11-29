@@ -918,7 +918,7 @@ class _MapTab extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
             child: Text(
-              'Cartões de rua são a camada operacional. Limites KML e cobertura antiga permanecem identificados como histórico.',
+              'Cartões de rua são o trabalho atual; limites KML são histórico.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -1018,13 +1018,13 @@ class _SelectedTerritoryCard extends StatelessWidget {
           const SizedBox(height: 4),
           if (territory.totalPlaces > 0)
             Text(
-              'Histórico do polígono: ${territory.workedPlaces} de ${territory.totalPlaces} locais registrados (${territory.coveragePercent}%). Esse dado não representa a situação atual do cartão de rua.',
+              'Histórico: ${territory.workedPlaces} de ${territory.totalPlaces} locais (${territory.coveragePercent}%). Não é a situação atual do cartão.',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(height: 1.4),
             )
           else
             Text(
-              'Este limite KML foi preservado para consulta. O trabalho atual é acompanhado pelo cartão de rua correspondente.',
+              'Limite KML guardado como histórico. O trabalho atual está no cartão de rua.',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(height: 1.4),
             ),
@@ -1331,12 +1331,6 @@ class _AccountTab extends ConsumerWidget {
       padding: const EdgeInsets.all(18),
       children: [
         Text('Conta', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 4),
-        Text(
-          'Acesse recursos nativos disponíveis para sua conta.',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colors.onSurfaceVariant),
-        ),
         const SizedBox(height: 16),
         Card(
           child: Padding(
@@ -1405,10 +1399,7 @@ class _AccountTab extends ConsumerWidget {
             child: ListTile(
               leading: const Icon(Icons.install_mobile_outlined),
               title: const Text('Mapas JW no SideStore'),
-              subtitle: const Text(
-                'Para quem usa SideStore, o app nativo e suas atualizações estão disponíveis na fonte Arthur’s Apps.',
-              ),
-              isThreeLine: true,
+              subtitle: const Text('Atualizações pela fonte Arthur’s Apps.'),
               trailing: const Icon(Icons.open_in_new_rounded),
               onTap: () => _openSideStoreSource(context),
             ),
@@ -1420,12 +1411,6 @@ class _AccountTab extends ConsumerWidget {
             'Mais recursos',
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Estas áreas abrem dentro do aplicativo.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 10),
           Card(
@@ -1499,34 +1484,34 @@ class _AccountTab extends ConsumerWidget {
       const _NativeShortcut(
         id: 'circuit-overview',
         label: 'Todos · Circuito RJ-14',
-        description: 'Consultar limites e atividade agregada das congregações.',
+        description: 'Limites e atividade das congregações.',
         icon: Icons.public_outlined,
       ),
     if (state.canManageTerritoryDesignations)
       const _NativeShortcut(
         id: 'designations',
         label: 'Designações',
-        description: 'Consultar a distribuição por território e pessoa.',
+        description: 'Quem trabalha cada território.',
         icon: Icons.assignment_ind_outlined,
       ),
     if (state.canViewPeople)
       const _NativeShortcut(
         id: 'people',
         label: 'Pessoas',
-        description: 'Consultar pessoas, perfis e situação de acesso.',
+        description: 'Pessoas, perfis e acesso.',
         icon: Icons.groups_outlined,
       ),
     if (state.canViewAttendance) ...const [
       _NativeShortcut(
         id: 'attendance',
         label: 'Assistência',
-        description: 'Consultar a assistência das reuniões.',
+        description: 'Assistência das reuniões.',
         icon: Icons.event_available_outlined,
       ),
       _NativeShortcut(
         id: 'timers',
         label: 'Cronômetros',
-        description: 'Ver o tempo previsto e usado em cada parte.',
+        description: 'Tempo previsto e usado por parte.',
         icon: Icons.timer_outlined,
       ),
     ],
@@ -1534,21 +1519,21 @@ class _AccountTab extends ConsumerWidget {
       const _NativeShortcut(
         id: 'programacoes',
         label: 'Programações',
-        description: 'Ver as designações das reuniões, AVA e limpeza.',
+        description: 'Reuniões, AVA e limpeza.',
         icon: Icons.event_note_outlined,
       ),
     if (state.canViewCart)
       const _NativeShortcut(
         id: 'cart',
         label: 'Carrinho',
-        description: 'Ver os turnos do carrinho e minhas inscrições.',
+        description: 'Turnos e minhas marcações.',
         icon: Icons.shopping_cart_outlined,
       ),
     if (state.canViewFieldOutings)
       const _NativeShortcut(
         id: 'field-locations',
         label: 'Locais de campo',
-        description: 'Consultar os pontos de encontro do campo.',
+        description: 'Pontos de encontro do campo.',
         icon: Icons.place_outlined,
       ),
     if (state.canViewLetters ||
@@ -1557,7 +1542,7 @@ class _AccountTab extends ConsumerWidget {
       const _NativeShortcut(
         id: 'statistics',
         label: 'Estatísticas',
-        description: 'Ver o andamento da congregação.',
+        description: 'Andamento da congregação.',
         icon: Icons.query_stats_outlined,
       ),
     if (state.canViewTerritories || state.canViewStreetCards)
@@ -1606,9 +1591,8 @@ class _AccountTab extends ConsumerWidget {
         );
         break;
       case 'cart':
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const CartScreen()));
+        Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const CartScreen()));
         break;
       case 'field-locations':
         Navigator.of(context).push(

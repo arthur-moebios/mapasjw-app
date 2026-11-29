@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/attendance.dart';
+import '../models/cart.dart' show titleCaseName, weekdayAbbr;
 import '../models/programacoes.dart';
 import '../state/mobile_app_controller.dart';
+import '../theme/app_colors.dart';
 import 'native_state_message.dart';
 
 /// Designações da reunião, AVA e limpeza, por mês (somente leitura).
@@ -234,11 +236,76 @@ String _dateText(String? iso) {
   return date == null ? (iso ?? '') : shortDateLabel(date);
 }
 
-String _assignmentLine(ProgramacaoAssignment a) {
-  final who = a.people ?? 'Sem designação';
-  final label = a.label ?? a.role;
-  final room = a.room == null ? '' : ' (${a.room})';
-  return label == null ? '$who$room' : '$label: $who$room';
+/// Uma designação: papel pequeno (e a sala, se não for a Principal), nome em
+/// destaque e a segunda pessoa como "+ Fulano".
+class _AssignmentRow extends StatelessWidget {
+  const _AssignmentRow(this.assignment, {this.showLabel = true});
+
+  final ProgramacaoAssignment assignment;
+  final bool showLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = assignment;
+    final label = a.label ?? a.role;
+    final room = a.displayRoom;
+    final person = a.displayPerson;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if ((showLabel && label != null) || room != null)
+            Wrap(
+              spacing: 6,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (showLabel && label != null)
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                if (room != null) AppChip(room, tone: AppChipTone.neutral),
+              ],
+            ),
+          if (person == null)
+            const Text(
+              'Sem designação',
+              style: TextStyle(color: AppColors.gray, fontSize: 13),
+            )
+          else
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: person,
+                    style: const TextStyle(
+                      color: AppColors.ink,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                    ),
+                  ),
+                  if (a.displaySecond != null)
+                    TextSpan(
+                      text: ' + ${a.displaySecond}',
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontWeight: FontWeight.w500,
+                        fontSize: 15,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MeetingCard extends StatelessWidget {
@@ -260,10 +327,6 @@ class _MeetingCard extends StatelessWidget {
       titles.putIfAbsent(key, () => part.section);
     }
     final general = meeting.generalAssignments;
-    final header = [
-      _dateText(meeting.date),
-      if (meeting.time != null) meeting.time!,
-    ].join(' · ');
 
     return Card(
       margin: const EdgeInsets.only(top: 12),
@@ -272,33 +335,34 @@ class _MeetingCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(header, style: theme.textTheme.titleMedium),
-            if (meeting.event != null)
+            _MeetingHeader(meeting: meeting),
+            if (meeting.event != null) ...[
+              const SizedBox(height: 8),
               Text(
                 meeting.event!,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.secondary,
-                  fontWeight: FontWeight.w600,
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-            if (meeting.weeklyReading != null)
-              Text('Leitura da semana: ${meeting.weeklyReading}', style: muted),
+            ],
+            if (meeting.weeklyReading != null) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: AppChip(
+                  'Leitura: ${meeting.weeklyReading}',
+                  tone: AppChipTone.neutral,
+                ),
+              ),
+            ],
             if (meeting.specialStructure != null)
               Text(meeting.specialStructure!, style: muted),
             if (!meeting.textbookAvailable)
               Text('Apostila ainda não disponível', style: muted),
             if (general.isNotEmpty) ...[
               const Divider(height: 20),
-              for (final a in general)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(
-                    _assignmentLine(a),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
+              for (final a in general) _AssignmentRow(a),
             ],
             for (final entry in groups.entries)
               _SectionBlock(
@@ -332,6 +396,102 @@ class _MeetingCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+const _monthAbbr = [
+  'JAN',
+  'FEV',
+  'MAR',
+  'ABR',
+  'MAI',
+  'JUN',
+  'JUL',
+  'AGO',
+  'SET',
+  'OUT',
+  'NOV',
+  'DEZ',
+];
+
+class _MeetingHeader extends StatelessWidget {
+  const _MeetingHeader({required this.meeting});
+
+  final ProgramacaoMeeting meeting;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = parseIsoDate(meeting.date);
+    final type = normalizeSectionKey(meeting.type);
+    final title = type.contains('fim') || type.contains('weekend')
+        ? 'Fim de semana'
+        : 'Meio de semana';
+    return Row(
+      children: [
+        if (date != null)
+          Container(
+            width: 54,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.graySoft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  weekdayAbbr(date),
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '${date.day}'.padLeft(2, '0'),
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                  ),
+                ),
+                Text(
+                  _monthAbbr[date.month - 1],
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: AppColors.ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              if (meeting.time != null)
+                Text(
+                  meeting.time!,
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -398,57 +558,54 @@ class _PartRow extends StatelessWidget {
     ].join(' ');
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 3,
-            height: 38,
-            margin: const EdgeInsets.only(right: 10),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(2),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              width: 3,
+              margin: const EdgeInsets.only(right: 10),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.bodyMedium),
-                if (part.songNumber != null)
-                  Text(
-                    'Cântico ${part.songNumber}'
-                    '${part.songTitle == null ? '' : ' · ${part.songTitle}'}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                if (part.info != null)
-                  Text(
-                    part.info!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                if (assignments.isEmpty)
-                  Text(
-                    'Sem designação',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
-                  )
-                else
-                  for (final a in assignments)
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: theme.textTheme.bodyMedium),
+                  if (part.songNumber != null)
                     Text(
-                      _assignmentLine(a),
+                      'Cântico ${part.songNumber}'
+                      '${part.songTitle == null ? '' : ' · ${part.songTitle}'}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-              ],
+                  if (part.info != null)
+                    Text(
+                      part.info!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  if (assignments.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Sem designação',
+                        style: TextStyle(color: AppColors.gray, fontSize: 13),
+                      ),
+                    )
+                  else
+                    for (final a in assignments)
+                      _AssignmentRow(a, showLabel: false),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -486,14 +643,7 @@ class _AvaCard extends StatelessWidget {
                 ),
               )
             else
-              for (final a in day.assignments)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(
-                    _assignmentLine(a),
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ),
+              for (final a in day.assignments) _AssignmentRow(a),
           ],
         ),
       ),
@@ -524,7 +674,10 @@ class _CleaningTile extends StatelessWidget {
         subtitle: Text(
           [
             if (when.isNotEmpty) when,
-            entry.responsible ?? 'Sem responsável',
+            if (entry.responsible != null)
+              titleCaseName(entry.responsible!)
+            else
+              'Sem responsável',
           ].join('\n'),
         ),
       ),

@@ -8,9 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart';
 import '../state/mobile_app_controller.dart';
+import '../theme/app_colors.dart';
+import 'cart_assign_screen.dart';
 import 'native_state_message.dart';
 
-/// Carrinho: calendário de turnos e minhas inscrições (somente leitura).
+/// Carrinho: calendário de turnos e minhas marcações. Quem gere o carrinho
+/// também abre "Designar por dia".
 class CartScreen extends ConsumerStatefulWidget {
   const CartScreen({super.key});
 
@@ -25,6 +28,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   bool _showSignups = false;
   String? _month;
   int? _spotId;
+  Map<int, int>? _spotOrder;
 
   @override
   void initState() {
@@ -60,32 +64,54 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     final congregationId = app.selectedCongregationId;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Carrinho')),
+      appBar: AppBar(
+        title: const Text('Carrinho'),
+        actions: [
+          if (app.canManageCart && congregationId != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(44, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                onPressed: () => openCartAssign(context, spotOrder: _spotOrder),
+                icon: const Icon(Icons.edit_calendar_outlined, size: 18),
+                label: const Text('Designar'),
+              ),
+            ),
+        ],
+      ),
       body: congregationId == null
           ? const StateMessage(
               icon: Icons.apartment_outlined,
               title: 'Escolha uma congregação',
-              message: 'Selecione uma congregação para consultar o carrinho.',
+              message: 'Selecione uma congregação para ver o carrinho.',
             )
           : Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Calendário'),
-                        selected: !_showSignups,
-                        onSelected: (_) => setState(() => _showSignups = false),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Minhas inscrições'),
-                        selected: _showSignups,
-                        onSelected: (_) => setState(() => _showSignups = true),
-                      ),
-                    ],
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Calendário'),
+                          selected: !_showSignups,
+                          onSelected: (_) =>
+                              setState(() => _showSignups = false),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Minhas marcações'),
+                          selected: _showSignups,
+                          onSelected: (_) =>
+                              setState(() => _showSignups = true),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 Expanded(
@@ -114,9 +140,12 @@ class _CartScreenState extends ConsumerState<CartScreen> {
           ),
         );
       }
+      _spotOrder = spotOrderOf(snapshot.requireData.spots.map((s) => s.id));
       return _CalendarBody(
         data: snapshot.requireData,
         spotId: _spotId,
+        canAssign:
+            ref.read(mobileAppControllerProvider).value?.canManageCart ?? false,
         onRefresh: _reloadCalendar,
         onMonth: (month) {
           _month = month;
@@ -153,15 +182,14 @@ class _CartScreenState extends ConsumerState<CartScreen> {
         return const StateMessage(
           icon: Icons.link_off_outlined,
           title: 'Conta sem publicador vinculado',
-          message:
-              'Esta conta não está vinculada a um publicador, por isso não há inscrições para mostrar. Peça a um responsável para vincular sua conta.',
+          message: 'Peça a um responsável para vincular sua conta.',
         );
       }
       if (data.signups.isEmpty) {
         return const StateMessage(
           icon: Icons.event_busy_outlined,
-          title: 'Nenhuma inscrição',
-          message: 'Você ainda não se inscreveu em turnos do carrinho.',
+          title: 'Nenhuma marcação',
+          message: 'Você ainda não tem turnos no carrinho.',
         );
       }
       return RefreshIndicator(
@@ -221,36 +249,37 @@ String _range(String? start, String? end) {
   return '$start–$end';
 }
 
-Color _stateColor(ColorScheme colors, String state) {
-  switch (state) {
-    case 'cheio':
-      return colors.primary;
-    case 'parcial':
-      return colors.tertiary;
-    case 'buraco':
-      return colors.error;
-    default:
-      return colors.outline;
-  }
+/// Abre "Designar por dia" (só para quem gere o carrinho).
+void openCartAssign(
+  BuildContext context, {
+  String? date,
+  Map<int, int>? spotOrder,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => CartAssignScreen(initialDate: date, spotOrder: spotOrder),
+    ),
+  );
 }
 
-String _stateLabel(String state) {
-  switch (state) {
-    case 'cheio':
-      return 'Completo';
-    case 'parcial':
-      return 'Parcial';
-    case 'buraco':
-      return 'Com buraco';
-    default:
-      return 'Livre';
-  }
+/// Texto da linha de nomes de um turno: "Clara · Joana".
+String shiftNames(CartShift shift) =>
+    shift.people.map((p) => p.firstName ?? 'Sem nome').join(' · ');
+
+/// Turno casa com a busca por nome (inclui o parceiro da dupla).
+bool shiftMatches(CartShift shift, String query) {
+  if (query.trim().isEmpty) return true;
+  final text = shift.people
+      .map((p) => '${p.firstName ?? ''} ${p.partner ?? ''}')
+      .join(' ');
+  return matchesQuery(query, text);
 }
 
-class _CalendarBody extends StatelessWidget {
+class _CalendarBody extends StatefulWidget {
   const _CalendarBody({
     required this.data,
     required this.spotId,
+    required this.canAssign,
     required this.onRefresh,
     required this.onMonth,
     required this.onSpot,
@@ -258,49 +287,138 @@ class _CalendarBody extends StatelessWidget {
 
   final CartCalendar data;
   final int? spotId;
+  final bool canAssign;
   final Future<void> Function() onRefresh;
   final ValueChanged<String> onMonth;
   final ValueChanged<int?> onSpot;
 
   @override
+  State<_CalendarBody> createState() => _CalendarBodyState();
+}
+
+class _CalendarBodyState extends State<_CalendarBody> {
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  int _spotIndex(int? id) => spotBadgeIndex(_order, id);
+
+  Map<int, int> get _order => spotOrderOf(widget.data.spots.map((s) => s.id));
+
+  @override
   Widget build(BuildContext context) {
-    final days = data.days
-        .where((day) => day.inMonth && day.shifts.isNotEmpty)
-        .toList(growable: false);
+    final data = widget.data;
+    final searching = _query.trim().isNotEmpty;
+    final days = <CartDay>[];
+    var found = 0;
+    for (final day in data.days.where((d) => d.inMonth)) {
+      if (searching) {
+        final hits = day.shifts.where((s) => shiftMatches(s, _query)).toList();
+        if (hits.isEmpty) continue;
+        found += hits.length;
+        days.add(day.withShifts(hits));
+      } else if (day.shifts.isNotEmpty ||
+          day.holiday != null ||
+          day.opensAt != null) {
+        days.add(day);
+      }
+    }
+    final empty = !data.hasShifts || days.isEmpty;
     return RefreshIndicator(
-      onRefresh: onRefresh,
+      onRefresh: widget.onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
         children: [
           MonthSwitcher(
             label: monthLabel(data.month),
             previous: data.previousMonth,
             next: data.nextMonth,
-            onMonth: onMonth,
+            onMonth: widget.onMonth,
           ),
           if (data.spots.length > 1)
-            DropdownButtonFormField<int?>(
-              key: ValueKey('spot-$spotId'),
-              initialValue: spotId,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Ponto'),
-              items: [
-                const DropdownMenuItem<int?>(
-                  value: null,
-                  child: Text('Todos os pontos'),
-                ),
-                for (final spot in data.spots)
-                  DropdownMenuItem<int?>(
-                    value: spot.id,
-                    child: Text(spot.name, overflow: TextOverflow.ellipsis),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('Todos os pontos'),
+                    selected: widget.spotId == null,
+                    onSelected: (_) => widget.onSpot(null),
                   ),
-              ],
-              onChanged: onSpot,
+                  for (final spot in data.spots) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      avatar: SpotBadge(index: _spotIndex(spot.id), size: 18),
+                      label: Text(spot.name),
+                      selected: widget.spotId == spot.id,
+                      showCheckmark: false,
+                      onSelected: (_) => widget.onSpot(
+                        widget.spotId == spot.id ? null : spot.id,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          if (!data.hasShifts || days.isEmpty)
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Buscar nome',
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: searching
+                        ? IconButton(
+                            tooltip: 'Limpar',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () {
+                              _search.clear();
+                              setState(() => _query = '');
+                            },
+                          )
+                        : null,
+                  ),
+                  onChanged: (value) => setState(() => _query = value),
+                ),
+              ),
+              const HelpButton(
+                title: 'Como ler a lista',
+                message:
+                    'O número ao lado de cada dia mostra vagas preenchidas e total. '
+                    'Chip âmbar: o turno tem alguém e ainda falta gente. '
+                    'Chip cinza: turno sem ninguém. '
+                    'A forma e a cor ao lado do nome identificam o ponto.',
+              ),
+            ],
+          ),
+          if (searching)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                found == 0
+                    ? 'Nenhum turno com esse nome'
+                    : found == 1
+                    ? '1 turno'
+                    : '$found turnos',
+                style: const TextStyle(
+                  color: AppColors.muted,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          if (empty && !searching)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
               child: Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -308,135 +426,262 @@ class _CalendarBody extends StatelessWidget {
                     Icon(
                       Icons.event_busy_outlined,
                       size: 36,
-                      color: Theme.of(context).colorScheme.outline,
+                      color: AppColors.gray,
                     ),
-                    const SizedBox(height: 8),
-                    const Text('Nenhum turno neste mês'),
+                    SizedBox(height: 8),
+                    Text('Nenhum turno neste mês'),
                   ],
                 ),
               ),
             ),
-          for (final day in days) _DayCard(day: day),
+          for (final day in days)
+            _DayBlock(
+              day: day,
+              highlight: searching ? _query : null,
+              spotIndex: _spotIndex,
+              spotOrder: _order,
+              canAssign: widget.canAssign,
+            ),
         ],
       ),
     );
   }
 }
 
-class _DayCard extends StatelessWidget {
-  const _DayCard({required this.day});
+class _DayBlock extends StatelessWidget {
+  const _DayBlock({
+    required this.day,
+    required this.spotIndex,
+    required this.spotOrder,
+    required this.canAssign,
+    this.highlight,
+  });
 
   final CartDay day;
+  final String? highlight;
+  final int Function(int?) spotIndex;
+  final Map<int, int> spotOrder;
+  final bool canAssign;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
+    final date = parseIsoDate(day.date);
+    final abbr = date == null ? '' : weekdayAbbr(date);
+    final number = date?.day.toString() ?? day.date;
+    return Container(
       margin: const EdgeInsets.only(top: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: const Color(0xFFF0F3F2),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Row(
               children: [
-                Expanded(
-                  child: Text(
-                    day.today
-                        ? '${_dayText(day.date)} · hoje'
-                        : _dayText(day.date),
-                    style: theme.textTheme.titleMedium,
+                Text(
+                  abbr,
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: .6,
                   ),
                 ),
-                if (!day.past && day.openSlots > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '${day.openSlots} vaga(s)',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSecondaryContainer,
-                      ),
+                const SizedBox(width: 6),
+                Text(
+                  number,
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (day.today) ...[
+                  const SizedBox(width: 8),
+                  const AppChip('hoje', tone: AppChipTone.primary),
+                ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: day.holiday == null
+                        ? const SizedBox.shrink()
+                        : AppChip(
+                            day.holiday!,
+                            icon: Icons.celebration_outlined,
+                          ),
+                  ),
+                ),
+                if (day.total > 0)
+                  Text(
+                    '${day.filled}/${day.total}',
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
               ],
             ),
-            const Divider(height: 16),
-            for (var i = 0; i < day.shifts.length; i++) ...[
-              if (i > 0) const Divider(height: 16),
-              _ShiftRow(shift: day.shifts[i]),
-            ],
+          ),
+          if (day.shifts.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AppChip(
+                  day.opensAt == null
+                      ? 'Sem turnos'
+                      : 'Abre em ${_dayText(day.opensAt)}',
+                  tone: AppChipTone.gray,
+                  dashed: true,
+                ),
+              ),
+            ),
+          for (var i = 0; i < day.shifts.length; i++) ...[
+            if (i > 0) const Divider(height: 1, color: AppColors.border),
+            _ShiftRow(
+              shift: day.shifts[i],
+              past: day.past,
+              spotIndex: spotIndex(day.shifts[i].spotId),
+              showHoliday: day.holiday == null,
+              onTap: canAssign && day.shifts[i].type == 'tpe' && !day.past
+                  ? () => openCartAssign(
+                      context,
+                      date: day.date,
+                      spotOrder: spotOrder,
+                    )
+                  : null,
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
 class _ShiftRow extends StatelessWidget {
-  const _ShiftRow({required this.shift});
+  const _ShiftRow({
+    required this.shift,
+    required this.past,
+    required this.spotIndex,
+    required this.showHoliday,
+    this.onTap,
+  });
 
   final CartShift shift;
+  final bool past;
+  final int spotIndex;
+  final bool showHoliday;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final color = _stateColor(colors, shift.state);
-    final names = shift.people.map((p) => p.firstName ?? 'Sem nome').join(', ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 4,
-            height: 44,
-            margin: const EdgeInsets.only(right: 10),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${shift.spot} · ${_range(shift.start, shift.end)}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  [
-                    if (shift.type != null) shift.type!.toUpperCase(),
-                    _stateLabel(shift.state),
-                    '${shift.occupied}/${shift.capacity}',
-                    if (shift.pending > 0) '${shift.pending} pendente(s)',
-                  ].join(' · '),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (names.isNotEmpty)
+    final names = shiftNames(shift);
+    final open = shift.openSlots;
+    Widget? chip;
+    if (!past && open > 0) {
+      final label = open == 1 ? 'vaga' : '$open vagas';
+      chip = shift.occupied == 0
+          ? AppChip(label, tone: AppChipTone.gray, dashed: true)
+          : AppChip(label, tone: AppChipTone.amber);
+    }
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 50,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    names,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+                    shift.start ?? '',
+                    style: const TextStyle(
+                      color: AppColors.ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
                     ),
                   ),
-              ],
+                  Text(
+                    shift.end ?? '',
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      SpotBadge(index: spotIndex, size: 16),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          shift.spot.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (names.isNotEmpty)
+                        Text(
+                          names,
+                          style: const TextStyle(
+                            color: AppColors.ink,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ?chip,
+                      if (shift.pending > 0)
+                        AppChip(
+                          '${shift.pending} pendente${shift.pending == 1 ? '' : 's'}',
+                          tone: AppChipTone.amber,
+                        ),
+                      if (showHoliday && shift.holiday != null)
+                        AppChip(
+                          shift.holiday!,
+                          icon: Icons.celebration_outlined,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (onTap != null)
+              const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
+          ],
+        ),
       ),
     );
   }
@@ -449,44 +694,69 @@ class _SignupTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = switch (signup.status) {
-      'aprovada' => 'Aprovada',
-      'recusada' => 'Recusada',
-      _ => 'Pendente',
+    final (statusLabel, tone) = switch (signup.status) {
+      'aprovada' => ('Aprovada', AppChipTone.primary),
+      'recusada' => ('Recusada', AppChipTone.gray),
+      _ => ('Pendente', AppChipTone.amber),
     };
     final when = signup.weekly
-        ? 'Toda semana${signup.weekday == null ? '' : ' · ${signup.weekday}'}'
+        ? signup.whenLabel
         : (signup.date == null ? 'Data a definir' : _dayText(signup.date));
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final statusColor = switch (signup.status) {
-      'aprovada' => colors.primary,
-      'recusada' => colors.error,
-      _ => colors.onSurfaceVariant,
-    };
-    return Card(
+    final range = _range(signup.start, signup.end);
+    return Container(
       margin: const EdgeInsets.only(top: 12),
-      child: ListTile(
-        title: Text(
-          signup.spot?.name ?? 'Ponto do carrinho',
-          style: theme.textTheme.titleSmall,
-        ),
-        subtitle: Text(
-          [
-            when,
-            if (_range(signup.start, signup.end).isNotEmpty)
-              _range(signup.start, signup.end),
-            if (signup.role != null) signup.role!,
-            if (signup.spot?.address != null) signup.spot!.address!,
-          ].join(' · '),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.onSurfaceVariant,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  signup.spot?.name ?? 'Ponto do carrinho',
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  [when, if (range.isNotEmpty) range].join(' · '),
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (signup.partner != null)
+                  Text(
+                    'com ${signup.partner}',
+                    style: const TextStyle(color: AppColors.muted),
+                  ),
+                if (signup.role != null || signup.spot?.address != null)
+                  Text(
+                    [?signup.role, ?signup.spot?.address].join(' · '),
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 13,
+                    ),
+                  ),
+                if (signup.holiday != null) ...[
+                  const SizedBox(height: 6),
+                  AppChip(signup.holiday!, icon: Icons.celebration_outlined),
+                ],
+              ],
+            ),
           ),
-        ),
-        trailing: Text(
-          status,
-          style: theme.textTheme.labelLarge?.copyWith(color: statusColor),
-        ),
+          const SizedBox(width: 8),
+          AppChip(statusLabel, tone: tone),
+        ],
       ),
     );
   }
