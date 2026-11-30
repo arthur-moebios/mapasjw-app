@@ -577,6 +577,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byTooltip('Aumentar'));
+      await tester.pump();
       await tester.tap(find.byTooltip('Aumentar'));
       await tester.pump();
       expect(find.text('3'), findsWidgets);
@@ -682,6 +683,7 @@ void main() {
       await tester.pumpWidget(
         host(fake, MyCartIdentifyMode.access, ValueNotifier<bool?>(null)),
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
 
@@ -717,6 +719,7 @@ void main() {
         ],
       );
       await tester.pumpWidget(host(fake, MyCartIdentifyMode.access, result));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
       await fill(tester);
@@ -748,6 +751,7 @@ void main() {
         }),
       );
       await tester.pumpWidget(host(fake, MyCartIdentifyMode.access, result));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
       await fill(tester);
@@ -775,6 +779,7 @@ void main() {
       await tester.pumpWidget(
         host(fake, MyCartIdentifyMode.access, ValueNotifier<bool?>(null)),
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
       await fill(tester);
@@ -789,6 +794,7 @@ void main() {
       final result = ValueNotifier<bool?>(null);
       final fake = _Fake(const MobileAppState(isAuthenticated: true));
       await tester.pumpWidget(host(fake, MyCartIdentifyMode.link, result));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
       expect(find.text('Participo do carrinho'), findsOneWidget);
