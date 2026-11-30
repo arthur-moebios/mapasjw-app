@@ -6,8 +6,10 @@ import 'package:dio/dio.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart';
 import '../models/field_locations.dart';
+import '../models/field_public_view.dart';
 import '../models/follow_up.dart';
 import '../models/mobile_models.dart';
+import '../models/my_cart_day.dart';
 import '../models/outing_work.dart';
 import '../models/programacoes.dart';
 import '../models/publication_citation.dart';
@@ -79,6 +81,18 @@ class MobileApi {
       options: _authenticated(token, congregationId),
     );
     return FieldCalendarData.fromJson(response.data ?? const {});
+  }
+
+  /// Saída em destaque e próximas, somente leitura (`can_view_field_view`).
+  Future<FieldPublicView> fieldPublicView({
+    required String token,
+    required int congregationId,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/mobile/field-outings/public-view',
+      options: _authenticated(token, congregationId),
+    );
+    return FieldPublicView.fromJson(response.data ?? const {});
   }
 
   Future<List<FieldScheduleExportDay>> fieldScheduleExportDays({
@@ -1009,6 +1023,146 @@ class MobileApi {
     return (response.data?['deleted'] as num?)?.toInt() ?? 0;
   }
 
+  // --- Meu dia no carrinho (/mobile/my-cart) ------------------------------
+
+  /// Acesso por telefone e nome, sem conta. Pública (sem Authorization).
+  Future<MyCartAccessResult> myCartAccess({
+    required String phone,
+    required String name,
+    int? congregationId,
+    String? slug,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/mobile/my-cart/access',
+      data: {
+        'phone': phone,
+        'name': name,
+        'congregation_id': ?congregationId,
+        'slug': ?slug,
+      },
+    );
+    return MyCartAccessResult.fromJson(response.data ?? const {});
+  }
+
+  /// Liga a conta (token Sanctum) ao telefone e nome na escala.
+  Future<MyCartLinkResult> myCartLink({
+    required String token,
+    required String phone,
+    required String name,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/mobile/my-cart/link',
+      data: {'phone': phone, 'name': name},
+      options: _authenticated(token),
+    );
+    return MyCartLinkResult.fromJson(response.data ?? const {});
+  }
+
+  Future<void> myCartUnlink(String token) async {
+    await _dio.delete<Map<String, dynamic>>(
+      '/mobile/my-cart/link',
+      options: _authenticated(token),
+    );
+  }
+
+  /// Revoga o token `mcd_`.
+  Future<void> myCartLogout(String token) async {
+    await _dio.post<Map<String, dynamic>>(
+      '/mobile/my-cart/logout',
+      options: _authenticated(token),
+    );
+  }
+
+  Future<MyCartDay> myCartDay({required String token, String? date}) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/mobile/my-cart',
+      queryParameters: {'date': ?date},
+      options: _authenticated(token),
+    );
+    return MyCartDay.fromJson(response.data ?? const {});
+  }
+
+  Future<MyCartPoint> myCartPoint({
+    required String token,
+    required int pointId,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/mobile/my-cart/points/$pointId',
+      options: _authenticated(token),
+    );
+    return MyCartPoint.fromJson(response.data ?? const {});
+  }
+
+  Future<MyCartDelivery> myCartAddDelivery({
+    required String token,
+    required int pointId,
+    required String publication,
+    required int quantity,
+    String? note,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/mobile/my-cart/points/$pointId/deliveries',
+      data: {
+        'publication': publication,
+        'quantity': quantity,
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+      options: _authenticated(token),
+    );
+    return _deliveryFrom(response.data);
+  }
+
+  /// A observação omitida apaga a anterior (contrato do PATCH).
+  Future<MyCartDelivery> myCartUpdateDelivery({
+    required String token,
+    required int deliveryId,
+    required int quantity,
+    String? note,
+  }) async {
+    final response = await _dio.patch<Map<String, dynamic>>(
+      '/mobile/my-cart/deliveries/$deliveryId',
+      data: {
+        'quantity': quantity,
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+      options: _authenticated(token),
+    );
+    return _deliveryFrom(response.data);
+  }
+
+  Future<void> myCartDeleteDelivery({
+    required String token,
+    required int deliveryId,
+  }) async {
+    await _dio.delete<Map<String, dynamic>>(
+      '/mobile/my-cart/deliveries/$deliveryId',
+      options: _authenticated(token),
+    );
+  }
+
+  static MyCartDelivery _deliveryFrom(Map<String, dynamic>? body) {
+    final delivery = body?['delivery'];
+    return MyCartDelivery.fromJson(
+      delivery is Map ? Map<String, dynamic>.from(delivery) : const {},
+    );
+  }
+
+  /// Motivo da falha de uma chamada de "Meu dia" (status + `code`).
+  static MyCartFailureKind myCartFailure(Object error) {
+    if (error is! DioException) return MyCartFailureKind.other;
+    final data = error.response?.data;
+    final body = switch (data) {
+      Map map => map,
+      List<int> bytes => _decodeJsonResponse(bytes),
+      _ => null,
+    };
+    final code = body?['code'];
+    return classifyMyCartFailure(
+      error.response?.statusCode,
+      code is String ? code : null,
+    );
+  }
+
   Future<void> revokeSession(String token) async {
     await _dio.delete<void>('/mobile/session', options: _authenticated(token));
   }
@@ -1033,6 +1187,26 @@ class MobileApi {
     };
     return error.response?.statusCode == 403 &&
         body?['code'] == 'account_pending';
+  }
+
+  /// Mensagens de validação (422) por campo: `errors.phone`, `errors.name`...
+  static Map<String, String> fieldErrors(Object error) {
+    if (error is! DioException) return const {};
+    final data = error.response?.data;
+    final body = switch (data) {
+      Map map => map,
+      List<int> bytes => _decodeJsonResponse(bytes),
+      _ => null,
+    };
+    final errors = body?['errors'];
+    if (errors is! Map) return const {};
+    final result = <String, String>{};
+    errors.forEach((field, messages) {
+      if (messages is List && messages.isNotEmpty && messages.first is String) {
+        result['$field'] = messages.first as String;
+      }
+    });
+    return result;
   }
 
   static String messageForError(Object error) {

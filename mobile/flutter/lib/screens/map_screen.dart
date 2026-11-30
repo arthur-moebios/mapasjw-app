@@ -18,7 +18,10 @@ import 'follow_up_screen.dart';
 import 'native_sections_screen.dart';
 import 'attendance_screen.dart';
 import 'cart_screen.dart';
+import 'my_cart_identify_screen.dart';
 import 'field_locations_screen.dart';
+import 'field_public_view_screen.dart';
+import '../models/field_public_view.dart' show usesFieldPublicView;
 import 'programacoes_screen.dart';
 import 'people_screen.dart';
 import 'timers_screen.dart';
@@ -90,6 +93,19 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         ),
       );
     }
+    final fieldReadOnly = usesFieldPublicView(
+      canViewFieldView: state.canViewFieldView,
+      canViewFieldOutings: state.canViewFieldOutings,
+    );
+    if (fieldReadOnly) {
+      destinations.add(
+        const NavigationDestination(
+          icon: Icon(Icons.place_outlined),
+          selectedIcon: Icon(Icons.place),
+          label: 'Campo',
+        ),
+      );
+    }
     destinations.add(
       const NavigationDestination(
         icon: Icon(Icons.person_outline),
@@ -151,6 +167,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       if (state.canViewLetters) const LettersScreen(),
       if (state.canViewStreetCards) const StreetCardsScreen(),
       if (state.canViewFieldOutings) const FieldOutingsScreen(),
+      if (fieldReadOnly) const FieldPublicViewScreen(),
       _AccountTab(
         state: state,
         onNavigate: (label) {
@@ -194,7 +211,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       refreshAction = () => controller.refreshCondominiums(force: true);
     } else if (selectedLabel == 'Cartões') {
       refreshAction = () => controller.refreshStreetCards(force: true);
-    } else if (selectedLabel == 'Campo') {
+    } else if (selectedLabel == 'Campo' && state.canViewFieldOutings) {
       final now = DateTime.now();
       refreshAction = () => controller.refreshFieldCalendar(
         month: '${now.year}-${now.month.toString().padLeft(2, '0')}',
@@ -284,12 +301,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         unawaited(controller.refreshStreetCards());
         break;
       case 'Campo':
-        final now = DateTime.now();
-        unawaited(
-          controller.refreshFieldCalendar(
-            month: '${now.year}-${now.month.toString().padLeft(2, '0')}',
-          ),
-        );
+        // A aba só leitura carrega sozinha; só a completa precisa do calendário.
+        if (ref.read(mobileAppControllerProvider).requireValue.canViewFieldOutings) {
+          final now = DateTime.now();
+          unawaited(
+            controller.refreshFieldCalendar(
+              month: '${now.year}-${now.month.toString().padLeft(2, '0')}',
+            ),
+          );
+        }
         break;
     }
   }
@@ -1432,6 +1452,30 @@ class _AccountTab extends ConsumerWidget {
             ),
           ),
         ],
+        if (!state.hasMyCartDay) ...[
+          const SizedBox(height: 14),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.shopping_cart_outlined),
+              title: const Text('Participo do carrinho (TPE)'),
+              subtitle: const Text('Confirme seu telefone para ver seus turnos.'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () async {
+                final done = await openMyCartIdentify(
+                  context,
+                  MyCartIdentifyMode.link,
+                );
+                if (done == true && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Pronto! "Meu dia no carrinho" está no Início.'),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+        ],
         const SizedBox(height: 18),
         OutlinedButton.icon(
           onPressed: () =>
@@ -1526,7 +1570,7 @@ class _AccountTab extends ConsumerWidget {
       const _NativeShortcut(
         id: 'cart',
         label: 'Carrinho',
-        description: 'Turnos e minhas marcações.',
+        description: 'Turnos, marcações e meu dia.',
         icon: Icons.shopping_cart_outlined,
       ),
     if (state.canViewFieldOutings)

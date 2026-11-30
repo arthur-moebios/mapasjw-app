@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/mobile_app_controller.dart';
+import 'my_cart_identify_screen.dart';
 
 class LoginScreen extends ConsumerWidget {
   const LoginScreen({super.key, required this.state});
@@ -69,6 +70,27 @@ class LoginScreen extends ConsumerWidget {
                     ),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(56),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: state.isSigningIn
+                        ? null
+                        : () => openMyCartIdentify(
+                            context,
+                            MyCartIdentifyMode.access,
+                          ),
+                    icon: const Icon(Icons.shopping_cart_outlined),
+                    label: const Text('Sou do carrinho (TPE)'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(54),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
                       ),

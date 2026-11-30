@@ -10,12 +10,16 @@ import '../models/cart.dart';
 import '../state/mobile_app_controller.dart';
 import '../theme/app_colors.dart';
 import 'cart_assign_screen.dart';
+import 'my_cart_day_screen.dart';
 import 'native_state_message.dart';
 
 /// Carrinho: calendário de turnos e minhas marcações. Quem gere o carrinho
 /// também abre "Designar por dia".
 class CartScreen extends ConsumerStatefulWidget {
-  const CartScreen({super.key});
+  const CartScreen({super.key, this.openMyDay = false});
+
+  /// Abre direto na seção "Meu dia" (quando a conta está ligada à escala).
+  final bool openMyDay;
 
   @override
   ConsumerState<CartScreen> createState() => _CartScreenState();
@@ -26,6 +30,8 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   Future<CartMySignups>? _signups;
   int? _congregationId;
   bool _showSignups = false;
+  bool _showMyDay = false;
+  WomenOnlyView _women = const WomenOnlyView();
   String? _month;
   int? _spotId;
   Map<int, int>? _spotOrder;
@@ -33,8 +39,25 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   @override
   void initState() {
     super.initState();
-    _startFor(
-      ref.read(mobileAppControllerProvider).value?.selectedCongregationId,
+    final app = ref.read(mobileAppControllerProvider).value;
+    _showMyDay = widget.openMyDay && (app?.hasMyCartDay ?? false);
+    _startFor(app?.selectedCongregationId);
+    _loadWomenOnly();
+  }
+
+  /// A chave "Só mulheres" é lembrada no aparelho e começa desligada.
+  Future<void> _loadWomenOnly() async {
+    final enabled = await ref
+        .read(mobileAppControllerProvider.notifier)
+        .loadCartWomenOnly();
+    if (!mounted || !enabled) return;
+    setState(() => _women = _women.withEnabled(true));
+  }
+
+  void _setWomenOnly(bool value) {
+    setState(() => _women = _women.withEnabled(value));
+    unawaited(
+      ref.read(mobileAppControllerProvider.notifier).saveCartWomenOnly(value),
     );
   }
 
@@ -100,22 +123,45 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                       children: [
                         ChoiceChip(
                           label: const Text('Calendário'),
-                          selected: !_showSignups,
-                          onSelected: (_) =>
-                              setState(() => _showSignups = false),
+                          selected: !_showSignups && !_showMyDay,
+                          onSelected: (_) => setState(() {
+                            _showSignups = false;
+                            _showMyDay = false;
+                          }),
                         ),
                         ChoiceChip(
                           label: const Text('Minhas marcações'),
                           selected: _showSignups,
-                          onSelected: (_) =>
-                              setState(() => _showSignups = true),
+                          onSelected: (_) => setState(() {
+                            _showSignups = true;
+                            _showMyDay = false;
+                          }),
                         ),
+                        if (app.hasMyCartDay)
+                          ChoiceChip(
+                            avatar: const Icon(
+                              Icons.shopping_cart_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Meu dia'),
+                            selected: _showMyDay,
+                            onSelected: (_) => setState(() {
+                              _showMyDay = true;
+                              _showSignups = false;
+                            }),
+                          ),
                       ],
                     ),
                   ),
                 ),
                 Expanded(
-                  child: _showSignups ? _signupsView() : _calendarView(),
+                  child: _showMyDay && app.hasMyCartDay
+                      ? MyCartDayView(
+                          onUnlinked: () => setState(() => _showMyDay = false),
+                        )
+                      : _showSignups
+                      ? _signupsView()
+                      : _calendarView(),
                 ),
               ],
             ),
@@ -146,6 +192,10 @@ class _CartScreenState extends ConsumerState<CartScreen> {
         spotId: _spotId,
         canAssign:
             ref.read(mobileAppControllerProvider).value?.canManageCart ?? false,
+        women: _women,
+        onWomenEnabled: _setWomenOnly,
+        onWomenOnlyThose: (value) =>
+            setState(() => _women = _women.withOnlyThose(value)),
         onRefresh: _reloadCalendar,
         onMonth: (month) {
           _month = month;
@@ -280,6 +330,9 @@ class _CalendarBody extends StatefulWidget {
     required this.data,
     required this.spotId,
     required this.canAssign,
+    required this.women,
+    required this.onWomenEnabled,
+    required this.onWomenOnlyThose,
     required this.onRefresh,
     required this.onMonth,
     required this.onSpot,
@@ -288,6 +341,9 @@ class _CalendarBody extends StatefulWidget {
   final CartCalendar data;
   final int? spotId;
   final bool canAssign;
+  final WomenOnlyView women;
+  final ValueChanged<bool> onWomenEnabled;
+  final ValueChanged<bool> onWomenOnlyThose;
   final Future<void> Function() onRefresh;
   final ValueChanged<String> onMonth;
   final ValueChanged<int?> onSpot;
@@ -316,9 +372,17 @@ class _CalendarBodyState extends State<_CalendarBody> {
     final searching = _query.trim().isNotEmpty;
     final days = <CartDay>[];
     var found = 0;
+    final women = widget.women;
+    final narrowing = women.enabled && women.onlyThose;
+    final womenCount = women.enabled ? countWomenOnlyShifts(data.days) : 0;
     for (final day in data.days.where((d) => d.inMonth)) {
-      if (searching) {
-        final hits = day.shifts.where((s) => shiftMatches(s, _query)).toList();
+      if (searching || narrowing) {
+        final hits = day.shifts
+            .where(
+              (s) =>
+                  (!searching || shiftMatches(s, _query)) && women.shows(s),
+            )
+            .toList();
         if (hits.isEmpty) continue;
         found += hits.length;
         days.add(day.withShifts(hits));
@@ -401,12 +465,20 @@ class _CalendarBodyState extends State<_CalendarBody> {
               ),
             ],
           ),
-          if (searching)
+          _WomenOnlyBar(
+            view: women,
+            count: womenCount,
+            onEnabled: widget.onWomenEnabled,
+            onOnlyThose: widget.onWomenOnlyThose,
+          ),
+          if (searching || narrowing)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 found == 0
-                    ? 'Nenhum turno com esse nome'
+                    ? (searching
+                          ? 'Nenhum turno com esse nome'
+                          : 'Nenhum turno só com mulheres')
                     : found == 1
                     ? '1 turno'
                     : '$found turnos',
@@ -416,7 +488,7 @@ class _CalendarBodyState extends State<_CalendarBody> {
                 ),
               ),
             ),
-          if (empty && !searching)
+          if (empty && !searching && !narrowing)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
               child: Center(
@@ -441,6 +513,7 @@ class _CalendarBodyState extends State<_CalendarBody> {
               spotIndex: _spotIndex,
               spotOrder: _order,
               canAssign: widget.canAssign,
+              women: women,
             ),
         ],
       ),
@@ -454,9 +527,11 @@ class _DayBlock extends StatelessWidget {
     required this.spotIndex,
     required this.spotOrder,
     required this.canAssign,
+    required this.women,
     this.highlight,
   });
 
+  final WomenOnlyView women;
   final CartDay day;
   final String? highlight;
   final int Function(int?) spotIndex;
@@ -551,6 +626,7 @@ class _DayBlock extends StatelessWidget {
               past: day.past,
               spotIndex: spotIndex(day.shifts[i].spotId),
               showHoliday: day.holiday == null,
+              womenHighlight: women.highlights(day.shifts[i]),
               onTap: canAssign && day.shifts[i].type == 'tpe' && !day.past
                   ? () => openCartAssign(
                       context,
@@ -572,9 +648,12 @@ class _ShiftRow extends StatelessWidget {
     required this.past,
     required this.spotIndex,
     required this.showHoliday,
+    this.womenHighlight = false,
     this.onTap,
   });
 
+  /// "Só mulheres" ligada e todas as pessoas do turno são mulheres.
+  final bool womenHighlight;
   final CartShift shift;
   final bool past;
   final int spotIndex;
@@ -594,7 +673,8 @@ class _ShiftRow extends StatelessWidget {
     }
     return InkWell(
       onTap: onTap,
-      child: Padding(
+      child: Container(
+        color: womenHighlight ? _womenSoft : null,
         padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -663,6 +743,7 @@ class _ShiftRow extends StatelessWidget {
                           ),
                         ),
                       ?chip,
+                      if (womenHighlight) _WomenBadge(count: shift.womenOnly),
                       if (shift.pending > 0)
                         AppChip(
                           '${shift.pending} pendente${shift.pending == 1 ? '' : 's'}',
@@ -760,4 +841,117 @@ class _SignupTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Roxo discreto do destaque "Só mulheres".
+const Color _womenSoft = Color(0xFFF5F0FB);
+const Color _womenInk = Color(0xFF6B3FA0);
+const Color _womenLine = Color(0xFFD9C8EE);
+
+/// Selo "♀ 2 mulheres" / "♀ sozinha" (ícone, não emoji).
+class _WomenBadge extends StatelessWidget {
+  const _WomenBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+    decoration: BoxDecoration(
+      color: _womenSoft,
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: _womenLine),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.female_rounded, size: 14, color: _womenInk),
+        const SizedBox(width: 3),
+        Text(
+          womenOnlyLabel(count),
+          style: const TextStyle(
+            color: _womenInk,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Chave "Só mulheres" (desligada por padrão) e, ligada, a contagem do
+/// período com a opção "Mostrar só esses".
+class _WomenOnlyBar extends StatelessWidget {
+  const _WomenOnlyBar({
+    required this.view,
+    required this.count,
+    required this.onEnabled,
+    required this.onOnlyThose,
+  });
+
+  final WomenOnlyView view;
+  final int count;
+  final ValueChanged<bool> onEnabled;
+  final ValueChanged<bool> onOnlyThose;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.female_rounded, size: 20, color: _womenInk),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Só mulheres',
+                style: TextStyle(
+                  color: AppColors.ink,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Switch(
+              key: const ValueKey('women-only-switch'),
+              value: view.enabled,
+              onChanged: onEnabled,
+            ),
+          ],
+        ),
+        if (view.enabled)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                count == 0
+                    ? 'Nenhum turno só com mulheres neste período'
+                    : count == 1
+                    ? '1 turno só com mulheres neste período'
+                    : '$count turnos só com mulheres neste período',
+                key: const ValueKey('women-only-count'),
+                style: const TextStyle(
+                  color: _womenInk,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+              if (count > 0)
+                FilterChip(
+                  key: const ValueKey('women-only-filter'),
+                  label: const Text('Mostrar só esses'),
+                  selected: view.onlyThose,
+                  showCheckmark: false,
+                  onSelected: onOnlyThose,
+                ),
+            ],
+          ),
+      ],
+    ),
+  );
 }

@@ -76,6 +76,7 @@ class CartShift {
     this.state = 'livre',
     this.pending = 0,
     this.holiday,
+    this.womenOnly = 0,
     this.people = const [],
   });
 
@@ -96,6 +97,7 @@ class CartShift {
     state: _text(json['state']) ?? 'livre',
     pending: _int(json['pending']),
     holiday: _text(json['holiday']),
+    womenOnly: _int(json['women_only']),
     people: _maps(json['people'])
         .map(CartPerson.fromJson)
         .toList(growable: false),
@@ -121,7 +123,42 @@ class CartShift {
 
   /// Nome do feriado (ausente em servidor antigo).
   final String? holiday;
+
+  /// Nº de pessoas quando todas são mulheres de sexo conhecido; 0 no resto e
+  /// quando o servidor é antigo e não envia o campo.
+  final int womenOnly;
   final List<CartPerson> people;
+}
+
+/// Selo do turno só com mulheres: "2 mulheres" ou "sozinha".
+String womenOnlyLabel(int count) => count <= 1 ? 'sozinha' : '$count mulheres';
+
+/// Turnos só com mulheres nos dias do período (só dias do mês exibido).
+int countWomenOnlyShifts(Iterable<CartDay> days) => days
+    .where((day) => day.inMonth)
+    .fold(0, (sum, day) => sum + day.shifts.where((s) => s.womenOnly > 0).length);
+
+/// A chave "Só mulheres" (liga/desliga) e o recorte "Mostrar só esses".
+///
+/// Desligada, nada muda na tela: nem destaque, nem contagem, nem recorte.
+class WomenOnlyView {
+  const WomenOnlyView({this.enabled = false, this.onlyThose = false});
+
+  final bool enabled;
+  final bool onlyThose;
+
+  /// Desligar a chave também desfaz o recorte.
+  WomenOnlyView withEnabled(bool value) =>
+      WomenOnlyView(enabled: value, onlyThose: value && onlyThose);
+
+  WomenOnlyView withOnlyThose(bool value) =>
+      WomenOnlyView(enabled: enabled, onlyThose: enabled && value);
+
+  /// O turno ganha destaque roxo e selo.
+  bool highlights(CartShift shift) => enabled && shift.womenOnly > 0;
+
+  /// O turno aparece na lista (com o recorte, só os destacados).
+  bool shows(CartShift shift) => !(enabled && onlyThose) || shift.womenOnly > 0;
 }
 
 class CartDay {

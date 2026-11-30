@@ -16,8 +16,10 @@ import '../data/pending_route_store.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart';
 import '../models/field_locations.dart';
+import '../models/field_public_view.dart';
 import '../models/follow_up.dart';
 import '../models/mobile_models.dart';
+import '../models/my_cart_day.dart';
 import '../models/outing_work.dart';
 import '../models/programacoes.dart';
 import '../models/publication_citation.dart';
@@ -67,6 +69,10 @@ class MobileAppState {
     this.canViewProgramacoes = false,
     this.canViewCart = false,
     this.canManageCart = false,
+    this.canViewFieldView = false,
+    this.hasMyCartDay = false,
+    this.myCartDay,
+    this.isCartDayOnly = false,
     this.userId,
     this.userName = '',
     this.userEmail = '',
@@ -137,6 +143,19 @@ class MobileAppState {
 
   /// `can_manage_cart` do bootstrap: libera "Designar por dia".
   final bool canManageCart;
+
+  /// `can_view_field_view` (`cec.campo.ver` ou `cec.view`): tela "Campo" só
+  /// leitura, para quem não tem a tela completa de saídas.
+  final bool canViewFieldView;
+
+  /// `has_my_cart_day` do bootstrap: a conta está ligada a uma pessoa da escala
+  /// do carrinho; libera "Meu dia no carrinho".
+  final bool hasMyCartDay;
+  final MyCartDaySummary? myCartDay;
+
+  /// Modo restrito: sem conta, só com o token `mcd_` do acesso por telefone.
+  /// Só a tela "Meu dia" existe nesse modo.
+  final bool isCartDayOnly;
   final int? userId;
   final String userName;
   final String userEmail;
@@ -214,6 +233,11 @@ class MobileAppState {
     bool? canViewProgramacoes,
     bool? canViewCart,
     bool? canManageCart,
+    bool? canViewFieldView,
+    bool? hasMyCartDay,
+    MyCartDaySummary? myCartDay,
+    bool clearMyCartDay = false,
+    bool? isCartDayOnly,
     int? userId,
     String? userName,
     String? userEmail,
@@ -301,6 +325,10 @@ class MobileAppState {
       canViewProgramacoes: canViewProgramacoes ?? this.canViewProgramacoes,
       canViewCart: canViewCart ?? this.canViewCart,
       canManageCart: canManageCart ?? this.canManageCart,
+      canViewFieldView: canViewFieldView ?? this.canViewFieldView,
+      hasMyCartDay: hasMyCartDay ?? this.hasMyCartDay,
+      myCartDay: clearMyCartDay ? null : myCartDay ?? this.myCartDay,
+      isCartDayOnly: isCartDayOnly ?? this.isCartDayOnly,
       userId: userId ?? this.userId,
       userName: userName ?? this.userName,
       userEmail: userEmail ?? this.userEmail,
@@ -376,6 +404,9 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   static const _tokenKey = 'mapasjw_access_token';
   static const _expiresKey = 'mapasjw_access_expires_at';
   static const _verifierKey = 'mapasjw_pkce_verifier';
+  static const _cartDayTokenKey = 'mapasjw_cart_day_token';
+  static const _cartDayExpiresKey = 'mapasjw_cart_day_expires_at';
+  static const _cartWomenOnlyKey = 'mapasjw_cart_women_only';
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   late MobileApi _api;
@@ -386,6 +417,9 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   Uri? _pendingOAuthUri;
   String? _lastProcessedOAuthUri;
   String? _token;
+
+  /// Token `mcd_` do acesso por telefone (modo restrito).
+  String? _cartDayToken;
   bool _routeStartInProgress = false;
   int? _territoriesLoadedForCongregation;
   int? _mapPointsLoadedForCongregation;
@@ -427,7 +461,15 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
 
     final token = await _storage.read(key: _tokenKey);
-    if (token == null || token.isEmpty) return const MobileAppState();
+    if (token == null || token.isEmpty) {
+      // Sem conta: um token `mcd_` salvo abre direto o modo restrito.
+      final cartToken = await _readCartDayToken();
+      if (cartToken != null) {
+        _cartDayToken = cartToken;
+        return const MobileAppState(isCartDayOnly: true);
+      }
+      return const MobileAppState();
+    }
     _token = token;
 
     try {
@@ -529,6 +571,8 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       }
 
       _token = token;
+      // A conta passa a valer: o token do acesso por telefone sai do aparelho.
+      await _dropCartDayToken(revoke: true);
       await _storage.write(key: _tokenKey, value: token);
       await _storage.write(
         key: _expiresKey,
@@ -587,6 +631,13 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       canViewProgramacoes: bootstrap['can_view_programacoes'] == true,
       canViewCart: bootstrap['can_view_cart'] == true,
       canManageCart: bootstrap['can_manage_cart'] == true,
+      canViewFieldView: bootstrap['can_view_field_view'] == true,
+      hasMyCartDay: bootstrap['has_my_cart_day'] == true,
+      myCartDay: bootstrap['my_cart_day'] is Map
+          ? MyCartDaySummary.fromJson(
+              Map<String, dynamic>.from(bootstrap['my_cart_day'] as Map),
+            )
+          : null,
       isMapsConfigured: !Platform.isIOS,
       selectedCongregationId: selectedId,
       congregations: congregations,
@@ -1103,6 +1154,221 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
     return _api.cartMySignups(token: token, congregationId: congregationId);
   }
+
+  /// Saída em destaque e próximas, só leitura (`can_view_field_view`).
+  Future<FieldPublicView> loadFieldPublicView() async {
+    final current = state.requireValue;
+    final token = _token;
+    final congregationId = current.selectedCongregationId;
+    if (token == null || congregationId == null || !current.canViewFieldView) {
+      throw StateError('Selecione uma congregação para ver o campo.');
+    }
+    return _api.fieldPublicView(token: token, congregationId: congregationId);
+  }
+
+  // --- Só mulheres (preferência do aparelho) --------------------------------
+
+  /// A chave "Só mulheres" do calendário do Carrinho; começa desligada.
+  Future<bool> loadCartWomenOnly() async {
+    try {
+      return await _storage.read(key: _cartWomenOnlyKey) == '1';
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> saveCartWomenOnly(bool enabled) async {
+    try {
+      if (enabled) {
+        await _storage.write(key: _cartWomenOnlyKey, value: '1');
+      } else {
+        await _storage.delete(key: _cartWomenOnlyKey);
+      }
+    } on Object {
+      // Sem armazenamento, a chave vale só nesta sessão.
+    }
+  }
+
+  // --- Meu dia no carrinho -------------------------------------------------
+
+  /// Token das chamadas de "Meu dia": o da conta, se houver; senão o `mcd_`.
+  String? get _myCartToken => _token ?? _cartDayToken;
+
+  Future<String?> _readCartDayToken() async {
+    try {
+      final token = await _storage.read(key: _cartDayTokenKey);
+      if (token == null || !token.startsWith(myCartTokenPrefix)) return null;
+      final expires = DateTime.tryParse(
+        await _storage.read(key: _cartDayExpiresKey) ?? '',
+      );
+      if (expires != null && expires.isBefore(DateTime.now())) {
+        await _dropCartDayToken(revoke: false);
+        return null;
+      }
+      return token;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _dropCartDayToken({required bool revoke}) async {
+    final token = _cartDayToken;
+    _cartDayToken = null;
+    if (revoke && token != null) {
+      // Sem esperar a rede: o token local sai mesmo offline e o servidor o
+      // vence em 90 dias.
+      unawaited(
+        _api.myCartLogout(token).then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
+    try {
+      await _storage.delete(key: _cartDayTokenKey);
+      await _storage.delete(key: _cartDayExpiresKey);
+    } on Object {
+      // Nada a fazer: a próxima leitura valida o token no servidor.
+    }
+  }
+
+  /// Chamada de "Meu dia" com o token certo. `token_invalid` no modo restrito
+  /// apaga o `mcd_` e devolve o app à tela de entrada.
+  Future<T> _myCartRequest<T>(Future<T> Function(String token) call) async {
+    final token = _myCartToken;
+    if (token == null) {
+      throw StateError('Entre para ver seu dia no carrinho.');
+    }
+    try {
+      return await call(token);
+    } on Object catch (error) {
+      if (MobileApi.myCartFailure(error) == MyCartFailureKind.tokenInvalid &&
+          _token == null &&
+          token == _cartDayToken) {
+        await _dropCartDayToken(revoke: false);
+        state = const AsyncData(
+          MobileAppState(
+            errorMessage:
+                'Seu acesso ao carrinho expirou. Confirme seu telefone de novo.',
+          ),
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// Entra só com telefone e nome. Com `ok`, guarda o token `mcd_` no
+  /// armazenamento seguro e abre o modo restrito; com `choose_congregation`,
+  /// devolve a lista para a tela repetir a chamada com a escolhida.
+  Future<MyCartAccessResult> accessMyCart({
+    required String phone,
+    required String name,
+    int? congregationId,
+  }) async {
+    final result = await _api.myCartAccess(
+      phone: phone,
+      name: name,
+      congregationId: congregationId,
+    );
+    if (result.isOk) {
+      final token = result.token!;
+      _cartDayToken = token;
+      await _storage.write(key: _cartDayTokenKey, value: token);
+      final expires = result.expiresAt;
+      if (expires != null) {
+        await _storage.write(key: _cartDayExpiresKey, value: expires);
+      }
+      state = const AsyncData(MobileAppState(isCartDayOnly: true));
+    }
+    return result;
+  }
+
+  /// Liga a conta ao telefone e nome e atualiza o bootstrap (ícone e cartão).
+  Future<MyCartLinkResult> linkMyCart({
+    required String phone,
+    required String name,
+  }) async {
+    final token = _token;
+    if (token == null) throw StateError('Entre na sua conta para continuar.');
+    final result = await _api.myCartLink(
+      token: token,
+      phone: phone,
+      name: name,
+    );
+    await refreshMyCartSummary();
+    return result;
+  }
+
+  Future<void> unlinkMyCart() async {
+    final token = _token;
+    if (token == null) throw StateError('Entre na sua conta para continuar.');
+    await _api.myCartUnlink(token);
+    await refreshMyCartSummary();
+  }
+
+  /// Relê só `has_my_cart_day` e `my_cart_day` do bootstrap.
+  Future<void> refreshMyCartSummary() async {
+    final token = _token;
+    final current = state.asData?.value;
+    if (token == null || current == null || !current.isAuthenticated) return;
+    try {
+      final bootstrap = await _api.bootstrap(token);
+      final summary = bootstrap['my_cart_day'];
+      state = AsyncData(
+        (state.asData?.value ?? current).copyWith(
+          hasMyCartDay: bootstrap['has_my_cart_day'] == true,
+          myCartDay: summary is Map
+              ? MyCartDaySummary.fromJson(Map<String, dynamic>.from(summary))
+              : null,
+          clearMyCartDay: summary is! Map,
+        ),
+      );
+    } on Object {
+      // O cartão se atualiza na próxima abertura do app.
+    }
+  }
+
+  /// Sai do modo restrito: revoga o `mcd_` e apaga o token do aparelho.
+  Future<void> signOutMyCart() async {
+    await _dropCartDayToken(revoke: true);
+    state = const AsyncData(MobileAppState());
+  }
+
+  Future<MyCartDay> loadMyCartDay({String? date}) =>
+      _myCartRequest((token) => _api.myCartDay(token: token, date: date));
+
+  Future<MyCartPoint> loadMyCartPoint(int pointId) => _myCartRequest(
+    (token) => _api.myCartPoint(token: token, pointId: pointId),
+  );
+
+  Future<MyCartDelivery> addMyCartDelivery({
+    required int pointId,
+    required String publication,
+    required int quantity,
+    String? note,
+  }) => _myCartRequest(
+    (token) => _api.myCartAddDelivery(
+      token: token,
+      pointId: pointId,
+      publication: publication,
+      quantity: quantity,
+      note: note,
+    ),
+  );
+
+  Future<MyCartDelivery> updateMyCartDelivery({
+    required int deliveryId,
+    required int quantity,
+    String? note,
+  }) => _myCartRequest(
+    (token) => _api.myCartUpdateDelivery(
+      token: token,
+      deliveryId: deliveryId,
+      quantity: quantity,
+      note: note,
+    ),
+  );
+
+  Future<void> deleteMyCartDelivery(int deliveryId) => _myCartRequest(
+    (token) => _api.myCartDeleteDelivery(token: token, deliveryId: deliveryId),
+  );
 
   (String, int) _cartManageSession() {
     final current = state.requireValue;

@@ -12,9 +12,12 @@ import 'package:latlong2/latlong.dart';
 import '../data/mobile_api.dart';
 import '../models/letter_layout.dart';
 import '../models/mobile_models.dart';
+import '../models/my_cart_day.dart' show showMyCartDayEntry;
 import '../models/publication_citation.dart';
 import '../services/field_schedule_share_service.dart';
 import 'apartment_status_wizard_sheet.dart';
+import 'cart_screen.dart';
+import 'my_cart_day_screen.dart';
 import 'map_point_sheets.dart';
 import 'maps_config_gate.dart';
 import 'territory_details_sheet.dart';
@@ -103,6 +106,20 @@ class DashboardScreen extends ConsumerWidget {
           if (state.isSuperAdmin) ...[
             const SizedBox(height: 16),
             _CircuitOverviewEntry(onTap: onOpenCircuitOverview),
+          ],
+          if (showMyCartDayEntry(hasMyCartDay: state.hasMyCartDay)) ...[
+            const SizedBox(height: 16),
+            MyCartDayEntryCard(
+              summary: state.myCartDay,
+              // Quem já tem o Carrinho abre "Meu dia" dentro dele: um só lugar.
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => state.canViewCart
+                      ? const CartScreen(openMyDay: true)
+                      : const MyCartDayScreen(),
+                ),
+              ),
+            ),
           ],
           if (state.canRecordRoutes) ...[
             const SizedBox(height: 16),

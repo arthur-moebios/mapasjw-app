@@ -61,6 +61,29 @@ este roteiro completo:
 Rollback: espelhe um `ref` anterior com o script e publique-o com uma versão
 maior (a publicação rejeita versões fora de ordem).
 
+## Carrinho: Meu dia, "Só mulheres" e Campo somente leitura
+
+- **Meu dia no carrinho** (`/api/mobile/my-cart`): com `has_my_cart_day` no
+  `bootstrap` o Início ganha o cartão "Meu dia no carrinho" (próximo turno ou
+  "Você tem turno hoje"). Quem já tem o Carrinho (`tpl.view`) abre a mesma tela
+  como seção **Meu dia** dentro dele; os demais abrem a tela própria. Sem
+  ligação, **Conta → Participo do carrinho (TPE)** pede telefone e nome
+  (`POST /link`) e atualiza o bootstrap. Sem conta, a tela de entrada tem
+  **Sou do carrinho (TPE)** (`POST /access`, com escolha de congregação quando
+  o telefone está em mais de uma): o token `mcd_...` (90 dias) fica no
+  armazenamento seguro do aparelho (`mapasjw_cart_day_token`) e o app abre só a
+  tela Meu dia, com **Sair** (`POST /logout` e apaga o token). `token_invalid`
+  apaga o token e volta à entrada; `access_lost` de conta ligada oferece
+  confirmar o telefone de novo sem deslogar a conta.
+- **Só mulheres**: chave no calendário do Carrinho (desligada por padrão,
+  lembrada no aparelho em `mapasjw_cart_women_only`). Ligada, destaca em roxo os
+  turnos com `women_only > 0`, mostra o selo, a contagem do período e "Mostrar só
+  esses". Servidor sem o campo vale 0.
+- **Campo somente leitura** (`GET /api/mobile/field-outings/public-view`): quem
+  tem `can_view_field_view` e não tem `can_view_field_outings` ganha a aba
+  "Campo" com a saída em destaque, o aviso "Próxima saída" e a lista das
+  próximas, com "Abrir no mapa". Quem tem as duas flags mantém a tela completa.
+
 ## Carrinho: Designar por dia e lembretes
 
 Com `can_manage_cart` (`tpl.manage`) no bootstrap, a tela Carrinho ganha
