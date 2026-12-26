@@ -456,6 +456,10 @@ Future<void> main() async {
                   limite: const Duration(seconds: 10),
                 ),
           );
+          final semLeitor = find.text('Agora não');
+          if (semLeitor.evaluate().isNotEmpty) {
+            await tocar(semLeitor, 'fechar aviso da câmera');
+          }
           await voltar();
         });
       }

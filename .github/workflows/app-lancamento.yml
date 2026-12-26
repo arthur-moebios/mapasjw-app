@@ -56,7 +56,8 @@ jobs:
         with:
           # Android 14: o roteiro ponta a ponta já cobre o 15, que desenha as faixas do sistema de outro jeito.
           api-level: 34
-          target: google_apis
+          # Com Play Store: é por ela que o Google baixa o leitor de QR.
+          target: google_apis_playstore
           arch: x86_64
           profile: pixel_6
           disable-animations: true

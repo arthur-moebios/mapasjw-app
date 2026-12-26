@@ -31,6 +31,8 @@ ALVOS = {
     "Iniciar na explicação": (540, 2083),
     "Módulos": (329, 2230),
     "Casa em casa": (797, 700),
+    "Conta": (960, 2230),
+    "Ler QR do cartão": (400, 873),
 }
 
 
@@ -85,6 +87,16 @@ tocar("Módulos")
 tocar("Casa em casa")
 time.sleep(4)
 host("foto", nome="L5-casa-em-casa")
+# A compactação da versão de lançamento pode quebrar uma biblioteca: o leitor de QR precisa ler de verdade.
+tocar("Conta")
+host("vigiar-leitor")
+tocar("Ler QR do cartão")
+while not host("leitor").get("fim"):
+    time.sleep(3)
+leitor = host("leitor")
+host("foto", nome="L6-depois-do-qr")
+conferir("lê o QR do cartão dentro do app", leitor["abriu"] and leitor["leu"], leitor["tela"])
+conferir("abre o cartão lido", any("/street-cards/11" in p for p in host("pedidos")["lista"]))
 log = adb("logcat", "-d").stdout
 quedas = [l for l in log.split("\n") if ("FATAL EXCEPTION" in l or "Unhandled Exception" in l or "has died" in l) and (APP in l or "flutter" in l.lower() or "AndroidRuntime" in l)]
 conferir("nenhuma queda no registro do aparelho", not quedas, quedas[:3])
