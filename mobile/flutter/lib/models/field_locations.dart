@@ -10,7 +10,9 @@ class FieldLocationsPage {
       locations: (json['locations'] as List? ?? const [])
           .whereType<Map>()
           .where((item) => item['id'] is num)
-          .map((item) => FieldLocation.fromJson(Map<String, dynamic>.from(item)))
+          .map(
+            (item) => FieldLocation.fromJson(Map<String, dynamic>.from(item)),
+          )
           .toList(growable: false),
       canManage: permissions is Map && permissions['can_manage'] == true,
     );

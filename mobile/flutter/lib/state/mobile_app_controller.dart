@@ -5,7 +5,10 @@ import 'dart:math';
 
 import 'package:app_links/app_links.dart';
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:latlong2/latlong.dart';
@@ -13,6 +16,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/mobile_api.dart';
 import '../data/pending_route_store.dart';
+import '../location/current_position.dart';
+import '../location/location_access.dart';
+import '../location/route_recorder.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart';
 import '../models/field_locations.dart';
@@ -27,11 +33,41 @@ import '../services/route_tracking_service.dart';
 
 final mobileApiProvider = Provider<MobileApi>((ref) => MobileApi());
 
+final routeStoreProvider = Provider<RouteStore>(
+  (ref) => PendingRouteStore.instance,
+);
+
 final routeTrackingServiceProvider = Provider<RouteTrackingService>((ref) {
-  final service = RouteTrackingService(api: ref.watch(mobileApiProvider));
+  final service = RouteTrackingService(
+    api: ref.watch(mobileApiProvider),
+    store: ref.watch(routeStoreProvider),
+  );
   ref.onDispose(() => service.dispose());
   return service;
 });
+
+/// Links do app (login pelo Google). Nulo desliga a escuta (testes).
+final appLinksProvider = Provider<AppLinks?>((ref) => AppLinks());
+
+/// Só para testes: força o comportamento do iPhone fora dele.
+@visibleForTesting
+bool? debugIsIOS;
+
+bool get _isIOS => debugIsIOS ?? Platform.isIOS;
+
+const String sessionExpiredMessage = 'Sua sessão expirou. Entre de novo.';
+const String _bootstrapCacheKey = 'bootstrap';
+
+/// Resultado de uma tentativa de iniciar o trajeto ou achar a posição: a
+/// mensagem (nula se deu certo) e o problema que a tela pode resolver.
+class LocationOutcome {
+  const LocationOutcome({this.message, this.issue = LocationIssue.none});
+
+  final String? message;
+  final LocationIssue issue;
+
+  bool get ok => message == null;
+}
 
 final mobileAppControllerProvider =
     AsyncNotifierProvider<MobileAppController, MobileAppState>(
@@ -47,7 +83,6 @@ class MobileAppState {
     this.isLoadingMapPoints = false,
     this.isLoadingLetters = false,
     this.isLoadingStreetCards = false,
-    this.isLoadingDashboard = false,
     this.isLoadingFieldCalendar = false,
     this.isLoadingFieldDesignations = false,
     this.isMapsConfigured = false,
@@ -85,7 +120,6 @@ class MobileAppState {
     this.canManageMapPoints = false,
     this.condominiums = const [],
     this.streetCards = const [],
-    this.dashboardSummary,
     this.fieldCalendar,
     this.fieldDesignations,
     this.isStartingRoute = false,
@@ -96,11 +130,22 @@ class MobileAppState {
     this.currentPosition,
     this.currentAccuracy,
     this.pendingRoutePoints = 0,
+    this.isRoutePaused = false,
+    this.routeMeters = 0,
+    this.routeStartedAt,
+    this.routeActiveSeconds = 0,
+    this.routeActiveSince,
+    this.routePoints = 0,
+    this.routeWeakSignal = false,
+    this.routeGpsLost = false,
+    this.interruptedRoute,
+    this.isOffline = false,
+    this.isConnectionLost = false,
+    this.locationIssue = LocationIssue.none,
     this.errorMessage,
     this.mapPointsError,
     this.lettersError,
     this.streetCardsError,
-    this.dashboardError,
     this.fieldCalendarError,
     this.fieldDesignationsError,
     this.mapsConfigError,
@@ -116,7 +161,6 @@ class MobileAppState {
   final bool isLoadingMapPoints;
   final bool isLoadingLetters;
   final bool isLoadingStreetCards;
-  final bool isLoadingDashboard;
   final bool isLoadingFieldCalendar;
   final bool isLoadingFieldDesignations;
   final bool isMapsConfigured;
@@ -168,7 +212,6 @@ class MobileAppState {
   final bool canManageMapPoints;
   final List<CondominiumSummary> condominiums;
   final List<StreetCardSummary> streetCards;
-  final MobileDashboardSummary? dashboardSummary;
   final FieldCalendarData? fieldCalendar;
   final FieldDesignationsData? fieldDesignations;
   final bool isStartingRoute;
@@ -179,11 +222,39 @@ class MobileAppState {
   final LatLng? currentPosition;
   final double? currentAccuracy;
   final int pendingRoutePoints;
+
+  /// Trajeto em pausa (o GPS fica desligado até continuar).
+  final bool isRoutePaused;
+  final double routeMeters;
+  final DateTime? routeStartedAt;
+
+  /// Segundos de gravação até [routeActiveSince], sem contar pausas.
+  final int routeActiveSeconds;
+
+  /// Preenchido só quando está gravando: a tela soma o tempo desde aqui.
+  final DateTime? routeActiveSince;
+  final int routePoints;
+
+  /// "GPS fraco": sem ponto bom há 30 s ou 5 leituras ruins seguidas.
+  final bool routeWeakSignal;
+
+  /// O GPS ou a permissão caiu: o trajeto ficou em pausa esperando a pessoa.
+  final bool routeGpsLost;
+
+  /// Trajeto que ficou pela metade (app fechado, serviço morto).
+  final RouteSnapshot? interruptedRoute;
+  bool get routeInterrupted => interruptedRoute != null;
+
+  /// Sem conexão: a tela mostra os últimos dados salvos.
+  final bool isOffline;
+
+  /// Sem conexão e sem dados salvos: manter o login e oferecer "tentar de novo".
+  final bool isConnectionLost;
+  final LocationIssue locationIssue;
   final String? errorMessage;
   final String? mapPointsError;
   final String? lettersError;
   final String? streetCardsError;
-  final String? dashboardError;
   final String? fieldCalendarError;
   final String? fieldDesignationsError;
   final String? mapsConfigError;
@@ -211,7 +282,6 @@ class MobileAppState {
     bool? isLoadingMapPoints,
     bool? isLoadingLetters,
     bool? isLoadingStreetCards,
-    bool? isLoadingDashboard,
     bool? isLoadingFieldCalendar,
     bool? isLoadingFieldDesignations,
     bool? isMapsConfigured,
@@ -252,8 +322,6 @@ class MobileAppState {
     bool? canManageMapPoints,
     List<CondominiumSummary>? condominiums,
     List<StreetCardSummary>? streetCards,
-    MobileDashboardSummary? dashboardSummary,
-    bool clearDashboardSummary = false,
     FieldCalendarData? fieldCalendar,
     bool clearFieldCalendar = false,
     FieldDesignationsData? fieldDesignations,
@@ -269,6 +337,21 @@ class MobileAppState {
     bool clearCurrentPosition = false,
     double? currentAccuracy,
     int? pendingRoutePoints,
+    bool? isRoutePaused,
+    double? routeMeters,
+    DateTime? routeStartedAt,
+    int? routeActiveSeconds,
+    DateTime? routeActiveSince,
+    int? routePoints,
+    bool? routeWeakSignal,
+    bool? routeGpsLost,
+    bool clearRoute = false,
+    bool clearRouteActiveSince = false,
+    RouteSnapshot? interruptedRoute,
+    bool clearInterruptedRoute = false,
+    bool? isOffline,
+    bool? isConnectionLost,
+    LocationIssue? locationIssue,
     String? errorMessage,
     String? mapPointsError,
     bool clearMapPointsError = false,
@@ -277,8 +360,6 @@ class MobileAppState {
     bool clearLettersError = false,
     String? streetCardsError,
     bool clearStreetCardsError = false,
-    String? dashboardError,
-    bool clearDashboardError = false,
     String? fieldCalendarError,
     bool clearFieldCalendarError = false,
     String? fieldDesignationsError,
@@ -296,7 +377,6 @@ class MobileAppState {
       isLoadingMapPoints: isLoadingMapPoints ?? this.isLoadingMapPoints,
       isLoadingLetters: isLoadingLetters ?? this.isLoadingLetters,
       isLoadingStreetCards: isLoadingStreetCards ?? this.isLoadingStreetCards,
-      isLoadingDashboard: isLoadingDashboard ?? this.isLoadingDashboard,
       isLoadingFieldCalendar:
           isLoadingFieldCalendar ?? this.isLoadingFieldCalendar,
       isLoadingFieldDesignations:
@@ -345,9 +425,6 @@ class MobileAppState {
       canManageMapPoints: canManageMapPoints ?? this.canManageMapPoints,
       condominiums: condominiums ?? this.condominiums,
       streetCards: streetCards ?? this.streetCards,
-      dashboardSummary: clearDashboardSummary
-          ? null
-          : dashboardSummary ?? this.dashboardSummary,
       fieldCalendar: clearFieldCalendar
           ? null
           : fieldCalendar ?? this.fieldCalendar,
@@ -368,6 +445,26 @@ class MobileAppState {
           : currentPosition ?? this.currentPosition,
       currentAccuracy: currentAccuracy ?? this.currentAccuracy,
       pendingRoutePoints: pendingRoutePoints ?? this.pendingRoutePoints,
+      isRoutePaused: clearRoute ? false : isRoutePaused ?? this.isRoutePaused,
+      routeMeters: clearRoute ? 0 : routeMeters ?? this.routeMeters,
+      routeStartedAt: clearRoute ? null : routeStartedAt ?? this.routeStartedAt,
+      routeActiveSeconds: clearRoute
+          ? 0
+          : routeActiveSeconds ?? this.routeActiveSeconds,
+      routeActiveSince: clearRoute || clearRouteActiveSince
+          ? null
+          : routeActiveSince ?? this.routeActiveSince,
+      routePoints: clearRoute ? 0 : routePoints ?? this.routePoints,
+      routeWeakSignal: clearRoute
+          ? false
+          : routeWeakSignal ?? this.routeWeakSignal,
+      routeGpsLost: clearRoute ? false : routeGpsLost ?? this.routeGpsLost,
+      interruptedRoute: clearInterruptedRoute
+          ? null
+          : interruptedRoute ?? this.interruptedRoute,
+      isOffline: isOffline ?? this.isOffline,
+      isConnectionLost: isConnectionLost ?? this.isConnectionLost,
+      locationIssue: locationIssue ?? this.locationIssue,
       errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
       mapPointsError: clearMapPointsError
           ? null
@@ -378,9 +475,6 @@ class MobileAppState {
       streetCardsError: clearStreetCardsError
           ? null
           : streetCardsError ?? this.streetCardsError,
-      dashboardError: clearDashboardError
-          ? null
-          : dashboardError ?? this.dashboardError,
       fieldCalendarError: clearFieldCalendarError
           ? null
           : fieldCalendarError ?? this.fieldCalendarError,
@@ -411,9 +505,14 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   late MobileApi _api;
   late RouteTrackingService _tracking;
+  late RouteStore _store;
   AppLinks? _appLinks;
   StreamSubscription<Uri>? _appLinksSubscription;
   StreamSubscription<RouteTrackingEvent>? _trackingSubscription;
+  StreamSubscription<void>? _sessionExpiredSubscription;
+  _ResumeObserver? _resumeObserver;
+  Timer? _retryTimer;
+  bool _bootstrapOffline = false;
   Uri? _pendingOAuthUri;
   String? _lastProcessedOAuthUri;
   String? _token;
@@ -426,7 +525,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   int? _lettersLoadedForCongregation;
   int? _streetCardsLoadedForCongregation;
   int? _streetCardsGeometryLoadedForCongregation;
-  int? _dashboardLoadedForCongregation;
+  bool _streetGeometryWanted = false;
   int? _fieldCalendarLoadedForCongregation;
   String? _fieldCalendarLoadedMonth;
   int _fieldCalendarRequestId = 0;
@@ -438,19 +537,34 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   Future<MobileAppState> build() async {
     _api = ref.watch(mobileApiProvider);
     _tracking = ref.watch(routeTrackingServiceProvider);
+    _store = ref.watch(routeStoreProvider);
     _trackingSubscription ??= _tracking.events.listen(_applyTrackingEvent);
+    _sessionExpiredSubscription ??= MobileApi.sessionExpired.listen(
+      (_) => unawaited(_handleSessionExpired()),
+    );
+    _resumeObserver ??= _ResumeObserver(() => unawaited(_onAppResumed()));
+    WidgetsBinding.instance.addObserver(_resumeObserver!);
     ref.onDispose(() {
       unawaited(_appLinksSubscription?.cancel());
       unawaited(_trackingSubscription?.cancel());
+      unawaited(_sessionExpiredSubscription?.cancel());
+      _sessionExpiredSubscription = null;
+      _retryTimer?.cancel();
+      final observer = _resumeObserver;
+      if (observer != null) WidgetsBinding.instance.removeObserver(observer);
+      _resumeObserver = null;
     });
 
-    _appLinks = AppLinks();
-    _appLinksSubscription ??= _appLinks!.uriLinkStream.listen(_handleOAuthUri);
+    _appLinks = ref.watch(appLinksProvider);
+    final links = _appLinks;
+    if (links != null) {
+      _appLinksSubscription ??= links.uriLinkStream.listen(_handleOAuthUri);
 
-    final initialUri = await _appLinks!.getInitialLink();
-    if (initialUri != null && _isOAuthCallback(initialUri)) {
-      _lastProcessedOAuthUri = initialUri.toString();
-      return _completeOAuthCallback(initialUri);
+      final initialUri = await links.getInitialLink();
+      if (initialUri != null && _isOAuthCallback(initialUri)) {
+        _lastProcessedOAuthUri = initialUri.toString();
+        return _completeOAuthCallback(initialUri);
+      }
     }
 
     if (_pendingOAuthUri != null) {
@@ -474,7 +588,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
 
     try {
       final loadedState = await _loadBootstrap(token);
-      unawaited(_tracking.requestCurrentStatus());
+      _afterAuthenticated(loadedState);
       if (_pendingOAuthUri != null) {
         final pendingUri = _pendingOAuthUri!;
         _pendingOAuthUri = null;
@@ -482,12 +596,160 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       }
       return loadedState;
     } on Object catch (error) {
-      // Conta em espera: mantém o token para "Verificar novamente".
-      if (MobileApi.isAccountPending(error)) {
-        return const MobileAppState(isAccountPending: true);
-      }
+      return _stateAfterBootstrapFailure(error);
+    }
+  }
+
+  /// Decide o que mostrar quando o bootstrap falha. Só um 401 (ou uma conta
+  /// recusada) tira a pessoa do app; falta de internet ou servidor fora do ar
+  /// mantém o login e usa o último bootstrap salvo.
+  Future<MobileAppState> _stateAfterBootstrapFailure(Object error) async {
+    // Conta em espera: mantém o token para "Verificar novamente".
+    if (MobileApi.isAccountPending(error)) {
+      return const MobileAppState(isAccountPending: true);
+    }
+    final status = error is DioException ? error.response?.statusCode : null;
+    if (status == 401) {
+      await _clearCredentials();
+      return const MobileAppState(errorMessage: sessionExpiredMessage);
+    }
+    if (status == 403) {
       await _clearCredentials();
       return MobileAppState(errorMessage: MobileApi.messageForError(error));
+    }
+
+    _startRetryTimer();
+    final cached = await _cachedBootstrap();
+    if (cached != null) {
+      _bootstrapOffline = true;
+      return _stateFromBootstrap(cached).copyWith(isOffline: true);
+    }
+    return const MobileAppState(
+      isConnectionLost: true,
+      errorMessage:
+          'Sem conexão. Verifique a internet e toque em tentar de novo.',
+    );
+  }
+
+  /// Roda [action] com a API, o token e a congregação atuais. Telas novas usam
+  /// isto em vez de editar o controlador. Um 401 já leva para a entrada.
+  Future<T> withAccount<T>(
+    Future<T> Function(MobileApi api, String token, int congregationId) action,
+  ) {
+    final token = _token;
+    if (token == null) {
+      throw StateError('Sua sessão expirou. Entre de novo.');
+    }
+    final congregationId = state.asData?.value.selectedCongregationId;
+    if (congregationId == null) {
+      throw StateError('Selecione uma congregação para continuar.');
+    }
+    return action(_api, token, congregationId);
+  }
+
+  /// "Tentar de novo" (e a repetição automática a cada 30 s, e ao voltar
+  /// para o app): refaz o bootstrap com o token guardado.
+  Future<void> retryConnection() async {
+    final token = _token ?? await _storage.read(key: _tokenKey);
+    if (token == null || token.isEmpty) {
+      _stopRetryTimer();
+      state = const AsyncData(MobileAppState());
+      return;
+    }
+    _token = token;
+    try {
+      final loaded = await _loadBootstrap(token);
+      _bootstrapOffline = false;
+      _stopRetryTimer();
+      // O estado de agora: a pessoa pode ter começado a gravar na espera.
+      final now = state.asData?.value;
+      state = AsyncData(
+        loaded.copyWith(
+          isRoutePaused: now?.isRoutePaused,
+          isTracking: now?.isTracking,
+        ),
+      );
+      _afterAuthenticated(loaded);
+    } on Object catch (error) {
+      final status = error is DioException ? error.response?.statusCode : null;
+      if (status == 401 || status == 403 || MobileApi.isAccountPending(error)) {
+        _stopRetryTimer();
+        state = AsyncData(await _stateAfterBootstrapFailure(error));
+        return;
+      }
+      final now = state.asData?.value;
+      if (now != null && !now.isOffline && now.isAuthenticated) {
+        state = AsyncData(now.copyWith(isOffline: true));
+        _bootstrapOffline = true;
+      }
+    }
+  }
+
+  void _startRetryTimer() {
+    _retryTimer ??= Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(retryConnection()),
+    );
+  }
+
+  void _stopRetryTimer() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+  }
+
+  Future<void> _onAppResumed() async {
+    if (state.asData == null) return;
+    if (_bootstrapOffline || state.asData?.value.isConnectionLost == true) {
+      await retryConnection();
+    }
+    if (state.asData?.value.isAuthenticated == true) {
+      unawaited(_tracking.nudge());
+    }
+  }
+
+  /// 401 em qualquer chamada da conta: volta para a entrada com um aviso e
+  /// guarda os pontos do trajeto para enviar quando a pessoa entrar de novo.
+  Future<void> _handleSessionExpired() async {
+    final current = state.asData?.value;
+    if (current == null || !current.isAuthenticated) return;
+    _stopRetryTimer();
+    _bootstrapOffline = false;
+    await _clearCredentials();
+    state = const AsyncData(
+      MobileAppState(errorMessage: sessionExpiredMessage),
+    );
+  }
+
+  /// Depois de entrar (ou reabrir): confere trajeto interrompido, pede o
+  /// estado do serviço e envia o que ficou pendente (de qualquer cartão).
+  void _afterAuthenticated(MobileAppState loaded) {
+    final userId = loaded.userId;
+    if (userId == null) return;
+    unawaited(_preloadSections());
+    unawaited(_tracking.requestCurrentStatus());
+    unawaited(() async {
+      try {
+        await _tracking.restore(userId: userId);
+        await _tracking.flushPending(userId: userId);
+        final pending = await _tracking.pendingCount(userId);
+        final current = state.asData?.value;
+        if (current != null && current.pendingRoutePoints != pending) {
+          state = AsyncData(current.copyWith(pendingRoutePoints: pending));
+        }
+      } on Object {
+        // Sem rede ou sem permissão: a fila continua no aparelho.
+      }
+    }());
+  }
+
+  Future<Map<String, dynamic>?> _cachedBootstrap() async {
+    try {
+      final raw = await _store.cacheGet(_bootstrapCacheKey);
+      if (raw == null) return null;
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } on Object {
+      return null;
     }
   }
 
@@ -530,7 +792,9 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
 
     _lastProcessedOAuthUri = uri.toString();
-    state = AsyncData(await _completeOAuthCallback(uri));
+    final next = await _completeOAuthCallback(uri);
+    state = AsyncData(next);
+    _afterAuthenticated(next);
   }
 
   bool _isOAuthCallback(Uri uri) =>
@@ -563,7 +827,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       final tokenResult = await _api.exchangeMobileCode(
         code: code,
         verifier: verifier,
-        deviceName: Platform.isIOS ? 'iPhone Mapas JW' : 'Android Mapas JW',
+        deviceName: _isIOS ? 'iPhone Mapas JW' : 'Android Mapas JW',
       );
       final token = tokenResult['access_token'] as String?;
       if (token == null || token.isEmpty) {
@@ -594,6 +858,52 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
 
   Future<MobileAppState> _loadBootstrap(String token) async {
     final bootstrap = await _api.bootstrap(token);
+    try {
+      await _store.cachePut(_bootstrapCacheKey, jsonEncode(bootstrap));
+    } on Object {
+      // O cache é só um reforço para abrir sem internet.
+    }
+    _forgetLoaded();
+    return _stateFromBootstrap(bootstrap);
+  }
+
+  /// Marca tudo como não carregado (conta nova, outra congregação).
+  void _forgetLoaded() {
+    _territoriesLoadedForCongregation = null;
+    _mapPointsLoadedForCongregation = null;
+    _lettersLoadedForCongregation = null;
+    _streetCardsLoadedForCongregation = null;
+    _streetCardsGeometryLoadedForCongregation = null;
+    _fieldCalendarLoadedForCongregation = null;
+    _fieldCalendarLoadedMonth = null;
+    _fieldDesignationsLoadedForCongregation = null;
+    _fieldDesignationsLoadedYear = null;
+  }
+
+  /// Adianta em segundo plano as listas mais usadas. A abertura do app não
+  /// espera por isto: com sinal fraco, eram cinco cargas em fila antes da
+  /// primeira tela. Cada tela também pede o que lhe faltar.
+  Future<void> _preloadSections() async {
+    try {
+      await future;
+      if (!ref.mounted) return;
+      final current = state.asData?.value;
+      if (current == null || current.selectedCongregationId == null) return;
+      await Future.wait([
+        if (current.canViewStreetCards) refreshStreetCards(),
+        if (current.canViewLetters) refreshCondominiums(),
+        if (current.canViewFieldOutings)
+          refreshFieldCalendar(month: _monthKey(DateTime.now())),
+        if (current.canViewTerritories) refreshTerritories(),
+        if (current.canViewTerritories) refreshMapPoints(),
+      ]);
+    } on Object {
+      // Só adianta: a tela que precisar mostra o próprio erro.
+    }
+  }
+
+  /// Monta o estado só com o bootstrap (sem chamadas extras).
+  MobileAppState _stateFromBootstrap(Map<String, dynamic> bootstrap) {
     final user = Map<String, dynamic>.from(
       bootstrap['user'] as Map? ?? const {},
     );
@@ -609,7 +919,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         ? null
         : homeId;
 
-    var result = MobileAppState(
+    return MobileAppState(
       isAuthenticated: true,
       userId: (user['id'] as num?)?.toInt(),
       userName: user['name'] as String? ?? '',
@@ -638,31 +948,10 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
               Map<String, dynamic>.from(bootstrap['my_cart_day'] as Map),
             )
           : null,
-      isMapsConfigured: !Platform.isIOS,
+      isMapsConfigured: !_isIOS,
       selectedCongregationId: selectedId,
       congregations: congregations,
     );
-
-    if (selectedId != null && result.canViewTerritories) {
-      result = await _loadTerritoriesForState(result, token, selectedId);
-      result = await _loadMapPointsForState(result, token, selectedId);
-    }
-    if (selectedId != null &&
-        (result.canViewTerritories || result.canViewLetters)) {
-      result = await _loadDashboardForState(result, token, selectedId);
-    }
-    if (selectedId != null && result.canViewStreetCards) {
-      result = await _loadStreetCardsForState(result, token, selectedId);
-    }
-    if (selectedId != null && result.canViewFieldOutings) {
-      result = await _loadFieldCalendarForState(
-        result,
-        token,
-        selectedId,
-        _monthKey(DateTime.now()),
-      );
-    }
-    return result;
   }
 
   Future<void> selectCongregation(int congregationId) async {
@@ -675,16 +964,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
     final token = _token;
     if (token == null) return;
-    _territoriesLoadedForCongregation = null;
-    _mapPointsLoadedForCongregation = null;
-    _lettersLoadedForCongregation = null;
-    _streetCardsLoadedForCongregation = null;
-    _streetCardsGeometryLoadedForCongregation = null;
-    _dashboardLoadedForCongregation = null;
-    _fieldCalendarLoadedForCongregation = null;
-    _fieldCalendarLoadedMonth = null;
-    _fieldDesignationsLoadedForCongregation = null;
-    _fieldDesignationsLoadedYear = null;
+    _forgetLoaded();
     state = AsyncData(
       current.copyWith(
         selectedCongregationId: congregationId,
@@ -695,10 +975,8 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         canManageMapPoints: false,
         condominiums: const [],
         streetCards: const [],
-        isLoadingDashboard: false,
-        isMapsConfigured: !Platform.isIOS,
+        isMapsConfigured: !_isIOS,
         isLoadingMapsConfig: false,
-        clearDashboardSummary: true,
         clearFieldCalendar: true,
         clearFieldDesignations: true,
         isLoadingTerritories: current.canViewTerritories,
@@ -708,7 +986,6 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         isLoadingStreetCards: false,
         clearLettersError: true,
         clearStreetCardsError: true,
-        clearDashboardError: true,
         clearFieldCalendarError: true,
         clearFieldDesignationsError: true,
         clearMapsConfigError: true,
@@ -722,13 +999,9 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       if (current.canViewTerritories) refreshMapPoints(force: true),
       if (current.canViewLetters) refreshCondominiums(force: true),
       if (current.canViewStreetCards) refreshStreetCards(force: true),
-      if (current.canViewTerritories || current.canViewLetters)
-        refreshDashboard(force: true),
       if (current.canViewFieldOutings)
         refreshFieldCalendar(month: _monthKey(DateTime.now()), force: true),
-      if (Platform.isIOS &&
-          (current.canViewTerritories || current.canViewStreetCards))
-        ensureMapsConfigured(),
+      if (_isIOS) ensureMapsConfigured(),
     ]);
   }
 
@@ -740,15 +1013,14 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   }
 
   Future<void> ensureMapsConfiguredForCongregation(int congregationId) async {
-    if (!Platform.isIOS) return;
+    if (!_isIOS) return;
 
     final current = state.asData?.value;
     final token = _token;
+    // Qualquer conta com a congregação selecionada recebe a chave do mapa.
     final canUseCongregation = current?.isSuperAdmin == true
         ? current!.congregations.any((item) => item.id == congregationId)
-        : current?.selectedCongregationId == congregationId &&
-              (current?.canViewTerritories == true ||
-                  current?.canViewStreetCards == true);
+        : current?.selectedCongregationId == congregationId;
     if (current == null ||
         token == null ||
         !canUseCongregation ||
@@ -791,14 +1063,12 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
           clearMapsConfigError: true,
         ),
       );
-    } on PlatformException catch (error) {
+    } on PlatformException {
       if (state.asData?.value.selectedCongregationId !=
           selectedCongregationAtStart) {
         return;
       }
-      final message = error.code == 'maps_key_conflict'
-          ? 'Esta congregação usa outra chave de mapas. Feche e abra o aplicativo para trocar.'
-          : 'Não foi possível configurar o mapa neste iPhone.';
+      const message = 'Não foi possível configurar o mapa neste iPhone.';
       state = AsyncData(
         state.requireValue.copyWith(
           isLoadingMapsConfig: false,
@@ -823,46 +1093,6 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       if (_mapsConfigLoadingForCongregation == congregationId) {
         _mapsConfigLoadingForCongregation = null;
       }
-    }
-  }
-
-  Future<void> refreshDashboard({bool force = false}) async {
-    final current = state.requireValue;
-    final token = _token;
-    final congregationId = current.selectedCongregationId;
-    if (token == null ||
-        congregationId == null ||
-        (!current.canViewTerritories && !current.canViewLetters)) {
-      return;
-    }
-    if (!force && _dashboardLoadedForCongregation == congregationId) return;
-    if (current.isLoadingDashboard) return;
-
-    state = AsyncData(
-      current.copyWith(isLoadingDashboard: true, clearDashboardError: true),
-    );
-    try {
-      final dashboard = await _api.dashboard(
-        token: token,
-        congregationId: congregationId,
-      );
-      if (state.asData?.value.selectedCongregationId != congregationId) return;
-      _dashboardLoadedForCongregation = congregationId;
-      state = AsyncData(
-        state.requireValue.copyWith(
-          dashboardSummary: dashboard,
-          isLoadingDashboard: false,
-          clearDashboardError: true,
-        ),
-      );
-    } on Object catch (error) {
-      if (state.asData?.value.selectedCongregationId != congregationId) return;
-      state = AsyncData(
-        state.requireValue.copyWith(
-          isLoadingDashboard: false,
-          dashboardError: MobileApi.messageForError(error),
-        ),
-      );
     }
   }
 
@@ -1063,7 +1293,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
 
     final overview = await _api.circuitOverview(token: token);
-    if (Platform.isIOS &&
+    if (_isIOS &&
         !current.isMapsConfigured &&
         overview.congregations.isNotEmpty) {
       await ensureMapsConfiguredForCongregation(
@@ -1245,8 +1475,7 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         await _dropCartDayToken(revoke: false);
         state = const AsyncData(
           MobileAppState(
-            errorMessage:
-                'Seu acesso ao carrinho expirou. Confirme seu telefone de novo.',
+            errorMessage: 'Seu acesso ao carrinho expirou. Confirme seu telefone de novo.',
           ),
         );
       }
@@ -1333,6 +1562,36 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
 
   Future<MyCartDay> loadMyCartDay({String? date}) =>
       _myCartRequest((token) => _api.myCartDay(token: token, date: date));
+
+  Future<MyCartPresence> setMyCartPresence(int signupId, String? answer) =>
+      _myCartRequest(
+        (token) => _api.myCartPresence(
+          token: token,
+          signupId: signupId,
+          answer: answer,
+        ),
+      );
+
+  /// Avisa ausência; sem `confirm`, turnos marcados no período lançam
+  /// [MyCartAbsenceNeedsConfirm] e nada é gravado.
+  Future<MyCartAbsenceResult> addMyCartAbsence({
+    required String from,
+    String? to,
+    String? reason,
+    bool confirm = false,
+  }) => _myCartRequest(
+    (token) => _api.myCartAddAbsence(
+      token: token,
+      from: from,
+      to: to,
+      reason: reason,
+      confirm: confirm,
+    ),
+  );
+
+  Future<void> deleteMyCartAbsence(int absenceId) => _myCartRequest(
+    (token) => _api.myCartDeleteAbsence(token: token, absenceId: absenceId),
+  );
 
   Future<MyCartPoint> loadMyCartPoint(int pointId) => _myCartRequest(
     (token) => _api.myCartPoint(token: token, pointId: pointId),
@@ -1855,7 +2114,17 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
             _streetCardsGeometryLoadedForCongregation == congregationId)) {
       return;
     }
-    if (current.isLoadingStreetCards) return;
+    if (current.isLoadingStreetCards) {
+      // A carga em curso pode ser sem o traçado: ele vem logo depois dela.
+      _streetGeometryWanted = _streetGeometryWanted || includeGeometry;
+      return;
+    }
+    // Quem já tinha o traçado não o perde numa atualização simples.
+    final geometry =
+        includeGeometry ||
+        _streetGeometryWanted ||
+        _streetCardsGeometryLoadedForCongregation == congregationId;
+    _streetGeometryWanted = false;
 
     state = AsyncData(
       current.copyWith(isLoadingStreetCards: true, clearStreetCardsError: true),
@@ -1864,11 +2133,11 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       final streetCards = await _api.streetCards(
         token: token,
         congregationId: congregationId,
-        includeGeometry: includeGeometry,
+        includeGeometry: geometry,
       );
       if (state.asData?.value.selectedCongregationId != congregationId) return;
       _streetCardsLoadedForCongregation = congregationId;
-      _streetCardsGeometryLoadedForCongregation = includeGeometry
+      _streetCardsGeometryLoadedForCongregation = geometry
           ? congregationId
           : null;
       state = AsyncData(
@@ -1878,6 +2147,9 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
           clearStreetCardsError: true,
         ),
       );
+      if (_streetGeometryWanted && !geometry) {
+        await refreshStreetCards(includeGeometry: true);
+      }
     } on Object catch (error) {
       if (state.asData?.value.selectedCongregationId != congregationId) return;
       state = AsyncData(
@@ -2102,7 +2374,12 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     );
   }
 
-  Future<String?> locateCurrentPosition() async {
+  Future<String?> locateCurrentPosition() async =>
+      (await locatePosition()).message;
+
+  /// Como [locateCurrentPosition], mas devolve também o problema que a tela
+  /// pode resolver (GPS desligado, negada, aproximada…).
+  Future<LocationOutcome> locatePosition() async {
     final current = state.requireValue;
     state = AsyncData(current.copyWith(isLocating: true, clearError: true));
     try {
@@ -2112,16 +2389,24 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
           isLocating: false,
           currentPosition: LatLng(position.latitude, position.longitude),
           currentAccuracy: position.accuracy,
+          locationIssue: LocationIssue.none,
         ),
       );
-      return null;
+      return const LocationOutcome();
     } on Object catch (error) {
-      final message = error is StateError
-          ? error.message.toString()
-          : MobileApi.messageForError(error);
-      state = AsyncData(state.requireValue.copyWith(isLocating: false));
-      return message;
+      final issue = error is LocationFailure ? error.issue : LocationIssue.none;
+      state = AsyncData(
+        state.requireValue.copyWith(isLocating: false, locationIssue: issue),
+      );
+      return LocationOutcome(message: _errorText(error), issue: issue);
     }
+  }
+
+  /// Texto para a pessoa: erros do app trazem a própria mensagem.
+  String _errorText(Object error) {
+    if (error is LocationFailure) return error.message;
+    if (error is StateError) return error.message.toString();
+    return MobileApi.messageForError(error);
   }
 
   void selectTerritory(int? territoryId) {
@@ -2139,22 +2424,31 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     );
   }
 
-  Future<String?> startAutomaticRoute() async {
+  Future<String?> startAutomaticRoute() async =>
+      (await beginAutomaticRoute()).message;
+
+  Future<LocationOutcome> beginAutomaticRoute() async {
     final current = state.requireValue;
     final token = _token;
     final congregationId = current.selectedCongregationId;
     final userId = current.userId;
 
     if (!current.canRecordRoutes) {
-      return 'Sua conta não tem permissão para registrar trajetos.';
+      return const LocationOutcome(
+        message: 'Sua conta não tem permissão para registrar trajetos.',
+      );
     }
     if (token == null || congregationId == null || userId == null) {
-      return current.isSuperAdmin
-          ? 'Selecione uma congregação antes de registrar o trajeto.'
-          : 'Entre novamente antes de registrar o trajeto.';
+      return LocationOutcome(
+        message: current.isSuperAdmin
+            ? 'Selecione uma congregação antes de registrar o trajeto.'
+            : 'Entre novamente antes de registrar o trajeto.',
+      );
     }
     if (current.isTracking || _routeStartInProgress) {
-      return 'Já existe um trajeto em registro ou preparação.';
+      return const LocationOutcome(
+        message: 'Já existe um trajeto em registro ou preparação.',
+      );
     }
 
     _routeStartInProgress = true;
@@ -2163,14 +2457,17 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     );
 
     try {
-      final permissionMessage = await _tracking.requestPermissions();
-      if (permissionMessage != null) return permissionMessage;
+      final issue = await _tracking.ensureAccess();
+      if (issue != LocationIssue.none) return _blockedBy(issue);
 
       final latestState = state.requireValue;
       if (!latestState.isAuthenticated ||
           latestState.userId != userId ||
           latestState.selectedCongregationId != congregationId) {
-        return 'A congregação selecionada mudou. Confira e tente novamente.';
+        return const LocationOutcome(
+          message:
+              'A congregação selecionada mudou. Confira e tente novamente.',
+        );
       }
 
       await _tracking.start(
@@ -2180,21 +2477,24 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         automaticMatching: true,
       );
       state = AsyncData(
-        state.requireValue.copyWith(
-          isStartingRoute: false,
-          isTracking: true,
-          isTestTracking: false,
-          clearTrackingTerritory: true,
-          clearTrackingStreetCard: true,
-          trackingMessage: 'Trajeto em registro. Os cartões serão reconhecidos automaticamente.',
-          pendingRoutePoints: 0,
-          clearError: true,
+        _withRouteSnapshot(
+          state.requireValue.copyWith(
+            isStartingRoute: false,
+            isTracking: true,
+            isTestTracking: false,
+            clearTrackingTerritory: true,
+            clearTrackingStreetCard: true,
+            trackingMessage: 'Trajeto em registro. Os cartões serão reconhecidos automaticamente.',
+            locationIssue: LocationIssue.none,
+            clearInterruptedRoute: true,
+            clearError: true,
+          ),
         ),
       );
 
-      return null;
+      return const LocationOutcome();
     } on Object catch (error) {
-      return MobileApi.messageForError(error);
+      return LocationOutcome(message: _errorText(error));
     } finally {
       _routeStartInProgress = false;
       final latestState = state.asData?.value;
@@ -2207,6 +2507,12 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
   Future<String?> startStreetCardRoute(
     int streetCardId, {
     bool testMode = false,
+  }) async =>
+      (await beginStreetCardRoute(streetCardId, testMode: testMode)).message;
+
+  Future<LocationOutcome> beginStreetCardRoute(
+    int streetCardId, {
+    bool testMode = false,
   }) async {
     final current = state.requireValue;
     final token = _token;
@@ -2214,10 +2520,14 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     final userId = current.userId;
 
     if (token == null || congregationId == null || userId == null) {
-      return 'Entre novamente e selecione uma congregação antes de registrar o percurso.';
+      return const LocationOutcome(
+        message: 'Entre novamente e selecione uma congregação antes de registrar o percurso.',
+      );
     }
     if (current.isTracking || _routeStartInProgress) {
-      return 'Já existe um percurso em registro ou preparação.';
+      return const LocationOutcome(
+        message: 'Já existe um percurso em registro ou preparação.',
+      );
     }
 
     _routeStartInProgress = true;
@@ -2234,26 +2544,39 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       if (!latestState.isAuthenticated ||
           latestState.userId != userId ||
           latestState.selectedCongregationId != congregationId) {
-        return 'A congregação selecionada mudou. Confira e tente novamente.';
+        return const LocationOutcome(
+          message:
+              'A congregação selecionada mudou. Confira e tente novamente.',
+        );
       }
       if (detail.originTerritoryId == null) {
-        return detail.routeMessage.isNotEmpty
-            ? detail.routeMessage
-            : 'Este cartão de rua não está associado a um território válido.';
+        return LocationOutcome(
+          message: detail.routeMessage.isNotEmpty
+              ? detail.routeMessage
+              : 'Este cartão de rua não está associado a um território válido.',
+        );
       }
       if (testMode && !detail.canTestRoute) {
-        return 'Somente administradores podem registrar percursos de teste.';
+        return const LocationOutcome(
+          message:
+              'Somente administradores podem registrar percursos de teste.',
+        );
       }
-      if (!testMode && !detail.canRecordRoute) return detail.routeMessage;
+      if (!testMode && !detail.canRecordRoute) {
+        return LocationOutcome(message: detail.routeMessage);
+      }
 
-      final permissionMessage = await _tracking.requestPermissions();
-      if (permissionMessage != null) return permissionMessage;
+      final issue = await _tracking.ensureAccess();
+      if (issue != LocationIssue.none) return _blockedBy(issue);
 
       latestState = state.requireValue;
       if (!latestState.isAuthenticated ||
           latestState.userId != userId ||
           latestState.selectedCongregationId != congregationId) {
-        return 'A congregação selecionada mudou. Confira e tente novamente.';
+        return const LocationOutcome(
+          message:
+              'A congregação selecionada mudou. Confira e tente novamente.',
+        );
       }
 
       await _tracking.start(
@@ -2265,21 +2588,25 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         testMode: testMode,
       );
       state = AsyncData(
-        state.requireValue.copyWith(
-          isStartingRoute: false,
-          isTracking: true,
-          isTestTracking: testMode,
-          trackingTerritoryId: detail.originTerritoryId,
-          trackingStreetCardId: detail.summary.id,
-          trackingMessage: testMode
-              ? 'Percurso de teste em registro neste cartão de rua.'
-              : 'Percurso em registro neste cartão de rua.',
-          clearError: true,
+        _withRouteSnapshot(
+          state.requireValue.copyWith(
+            isStartingRoute: false,
+            isTracking: true,
+            isTestTracking: testMode,
+            trackingTerritoryId: detail.originTerritoryId,
+            trackingStreetCardId: detail.summary.id,
+            trackingMessage: testMode
+                ? 'Percurso de teste em registro neste cartão de rua.'
+                : 'Percurso em registro neste cartão de rua.',
+            locationIssue: LocationIssue.none,
+            clearInterruptedRoute: true,
+            clearError: true,
+          ),
         ),
       );
-      return null;
+      return const LocationOutcome();
     } on Object catch (error) {
-      return MobileApi.messageForError(error);
+      return LocationOutcome(message: _errorText(error));
     } finally {
       _routeStartInProgress = false;
       final latestState = state.asData?.value;
@@ -2291,6 +2618,87 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
 
   Future<void> stopRoute() async {
     await _tracking.stop();
+  }
+
+  Future<void> pauseRoute() => _tracking.pause();
+
+  Future<void> resumeRoute() => _tracking.resume();
+
+  /// Trilha desta sessão (para o mapa ao vivo).
+  Future<List<LatLng>> routeTrack() => _tracking.track();
+
+  /// "Continuar" do aviso de trajeto interrompido.
+  Future<LocationOutcome> continueInterruptedRoute() async {
+    final token = _token;
+    final current = state.requireValue;
+    if (token == null || current.interruptedRoute == null) {
+      return const LocationOutcome(message: 'Não há trajeto para continuar.');
+    }
+    try {
+      final issue = await _tracking.ensureAccess();
+      if (issue != LocationIssue.none) return _blockedBy(issue);
+      await _tracking.continueInterrupted(token: token);
+      final session = _tracking.snapshot.session;
+      state = AsyncData(
+        _withRouteSnapshot(
+          state.requireValue.copyWith(
+            isTracking: true,
+            isTestTracking: session?.testMode ?? false,
+            trackingTerritoryId: session?.territoryId,
+            clearTrackingTerritory: session?.territoryId == null,
+            trackingStreetCardId: session?.streetCardId,
+            clearTrackingStreetCard: session?.streetCardId == null,
+            trackingMessage: 'Trajeto em registro.',
+            locationIssue: LocationIssue.none,
+            clearInterruptedRoute: true,
+            clearError: true,
+          ),
+        ),
+      );
+      return const LocationOutcome();
+    } on Object catch (error) {
+      return LocationOutcome(message: _errorText(error));
+    }
+  }
+
+  /// "Encerrar" do aviso: envia o que der e apaga a sessão guardada.
+  Future<String?> finishInterruptedRoute() async {
+    try {
+      await _tracking.finishInterrupted(token: _token);
+      final current = state.asData?.value;
+      if (current != null) {
+        state = AsyncData(
+          current.copyWith(clearInterruptedRoute: true, clearRoute: true),
+        );
+      }
+      return null;
+    } on Object catch (error) {
+      return _errorText(error);
+    }
+  }
+
+  LocationOutcome _blockedBy(LocationIssue issue) {
+    final current = state.asData?.value;
+    if (current != null) {
+      state = AsyncData(current.copyWith(locationIssue: issue));
+    }
+    return LocationOutcome(message: issue.message, issue: issue);
+  }
+
+  MobileAppState _withRouteSnapshot(MobileAppState current) {
+    final snapshot = _tracking.snapshot;
+    return current.copyWith(
+      isRoutePaused: snapshot.isPaused,
+      routeMeters: snapshot.meters,
+      routeStartedAt: snapshot.session?.startedAt,
+      routeActiveSeconds: snapshot.activeSeconds,
+      routeActiveSince: snapshot.activeSince,
+      clearRouteActiveSince: snapshot.activeSince == null,
+      routePoints: snapshot.points,
+      routeWeakSignal: snapshot.weakSignal,
+      routeGpsLost: snapshot.gpsLost,
+      pendingRoutePoints: snapshot.pending,
+    );
   }
 
   Future<String?> clearStreetCardTestRoutePoints(int streetCardId) async {
@@ -2335,8 +2743,9 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
     _token = token;
     try {
-      state = AsyncData(await _loadBootstrap(token));
-      unawaited(_tracking.requestCurrentStatus());
+      final loaded = await _loadBootstrap(token);
+      state = AsyncData(loaded);
+      _afterAuthenticated(loaded);
     } on Object catch (error) {
       if (MobileApi.isAccountPending(error)) {
         state = const AsyncData(
@@ -2344,6 +2753,13 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
             isAccountPending: true,
             errorMessage: 'Ainda aguardando liberação.',
           ),
+        );
+        return;
+      }
+      if (error is DioException && error.response?.statusCode == 401) {
+        await _clearCredentials();
+        state = const AsyncData(
+          MobileAppState(errorMessage: sessionExpiredMessage),
         );
         return;
       }
@@ -2355,9 +2771,23 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     }
   }
 
-  Future<void> signOut() async {
-    if (_routeStartInProgress) return;
-    await _tracking.stop(flushPending: false);
+  /// Sai da conta. Antes tenta enviar os pontos que sobraram (até 10 s); se
+  /// ainda restarem, devolve quantos são e NÃO sai: a tela confirma com a
+  /// pessoa e chama de novo com `force: true`. Devolve 0 quando saiu.
+  Future<int> signOut({bool force = false}) async {
+    if (_routeStartInProgress) return 0;
+    final userId = state.asData?.value.userId;
+    await _tracking.stop(flushPending: !force);
+    var remaining = 0;
+    if (!force && userId != null) {
+      try {
+        await _tracking.flushPending(userId: userId, token: _token);
+        remaining = await _tracking.pendingCount(userId);
+      } on Object {
+        remaining = await _tracking.pendingCount(userId);
+      }
+      if (remaining > 0) return remaining;
+    }
     final token = _token;
     if (token != null) {
       try {
@@ -2366,109 +2796,21 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
         // A sessão local é removida mesmo quando a conexão estiver indisponível.
       }
     }
-    await PendingRouteStore.instance.clearAll();
+    _stopRetryTimer();
+    _bootstrapOffline = false;
+    await _store.clearAll();
     await _clearCredentials();
     state = const AsyncData(MobileAppState());
-  }
-
-  Future<MobileAppState> _loadTerritoriesForState(
-    MobileAppState current,
-    String token,
-    int congregationId,
-  ) async {
-    try {
-      final territories = await _api.territories(
-        token: token,
-        congregationId: congregationId,
-      );
-      _territoriesLoadedForCongregation = congregationId;
-      return current.copyWith(territories: territories);
-    } on Object catch (error) {
-      return current.copyWith(errorMessage: MobileApi.messageForError(error));
-    }
-  }
-
-  Future<MobileAppState> _loadMapPointsForState(
-    MobileAppState current,
-    String token,
-    int congregationId,
-  ) async {
-    try {
-      final points = await _api.mapPoints(
-        token: token,
-        congregationId: congregationId,
-      );
-      _mapPointsLoadedForCongregation = congregationId;
-      return current.copyWith(
-        mapPoints: points.points,
-        mapPointTypes: points.types,
-        canManageMapPoints: points.canManage,
-      );
-    } on Object catch (error) {
-      return current.copyWith(mapPointsError: MobileApi.messageForError(error));
-    }
-  }
-
-  Future<MobileAppState> _loadDashboardForState(
-    MobileAppState current,
-    String token,
-    int congregationId,
-  ) async {
-    try {
-      final dashboard = await _api.dashboard(
-        token: token,
-        congregationId: congregationId,
-      );
-      _dashboardLoadedForCongregation = congregationId;
-      return current.copyWith(dashboardSummary: dashboard);
-    } on Object catch (error) {
-      return current.copyWith(dashboardError: MobileApi.messageForError(error));
-    }
-  }
-
-  Future<MobileAppState> _loadFieldCalendarForState(
-    MobileAppState current,
-    String token,
-    int congregationId,
-    String month,
-  ) async {
-    try {
-      final calendar = await _api.fieldCalendar(
-        token: token,
-        congregationId: congregationId,
-        month: month,
-      );
-      _fieldCalendarLoadedForCongregation = congregationId;
-      _fieldCalendarLoadedMonth = month;
-      return current.copyWith(fieldCalendar: calendar);
-    } on Object catch (error) {
-      return current.copyWith(
-        fieldCalendarError: MobileApi.messageForError(error),
-      );
-    }
-  }
-
-  Future<MobileAppState> _loadStreetCardsForState(
-    MobileAppState current,
-    String token,
-    int congregationId,
-  ) async {
-    try {
-      final streetCards = await _api.streetCards(
-        token: token,
-        congregationId: congregationId,
-      );
-      _streetCardsLoadedForCongregation = congregationId;
-      return current.copyWith(streetCards: streetCards);
-    } on Object catch (error) {
-      return current.copyWith(
-        streetCardsError: MobileApi.messageForError(error),
-      );
-    }
+    return 0;
   }
 
   Future<void> _clearCredentials() async {
     _token = null;
+    try {
+      await _store.cacheDelete(_bootstrapCacheKey);
+    } on Object {
+      // Sem cache para apagar.
+    }
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _expiresKey);
     await _storage.delete(key: _verifierKey);
@@ -2476,37 +2818,57 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
 
   void _applyTrackingEvent(RouteTrackingEvent event) {
     final current = state.asData?.value;
-    if (current == null) return;
-    final isProblem =
-        event.message != null &&
-        !const {
-          'Trajeto em registro.',
-          'Trajeto em registro. Os cartões serão reconhecidos automaticamente.',
-          'Trajeto de teste em registro.',
-          'Trajeto encerrado.',
-          'Nenhum trajeto ativo.',
-        }.contains(event.message);
+    final snapshot = event.snapshot;
+    if (current == null || snapshot == null) return;
+
+    if (event.interrupted == true) {
+      state = AsyncData(
+        current.copyWith(
+          isTracking: false,
+          interruptedRoute: snapshot,
+          pendingRoutePoints: snapshot.pending,
+          clearRoute: true,
+        ),
+      );
+      return;
+    }
+
+    final running = snapshot.isRunning;
+    final session = snapshot.session;
+    final failedStop =
+        !running &&
+        snapshot.stopReason != null &&
+        snapshot.stopReason != RouteStopReason.user;
+    final message = snapshot.message;
+    final routeOffline = running && snapshot.offline;
     state = AsyncData(
       current.copyWith(
-        isTracking: event.active ?? current.isTracking,
-        isTestTracking: event.active == false
-            ? false
-            : event.isTest ?? current.isTestTracking,
-        trackingTerritoryId: event.territoryId,
-        clearTrackingTerritory: event.active == false,
-        trackingStreetCardId: event.streetCardId,
-        clearTrackingStreetCard:
-            event.active == false ||
-            (event.active == true && event.streetCardId == null),
-        currentPosition: event.latitude != null && event.longitude != null
-            ? LatLng(event.latitude!, event.longitude!)
+        isTracking: running,
+        isRoutePaused: snapshot.isPaused,
+        isTestTracking: running ? session?.testMode ?? false : false,
+        trackingTerritoryId: running ? session?.territoryId : null,
+        clearTrackingTerritory: !running || session?.territoryId == null,
+        trackingStreetCardId: running ? session?.streetCardId : null,
+        clearTrackingStreetCard: !running || session?.streetCardId == null,
+        currentPosition: snapshot.latitude != null && snapshot.longitude != null
+            ? LatLng(snapshot.latitude!, snapshot.longitude!)
             : null,
-        currentAccuracy: event.accuracy,
-        pendingRoutePoints: event.pendingCount,
-        trackingMessage: event.message,
-        clearTrackingMessage: event.active == false && !isProblem,
-        errorMessage: isProblem ? event.message : null,
-        clearError: !isProblem,
+        currentAccuracy: snapshot.accuracy,
+        pendingRoutePoints: snapshot.pending,
+        routeMeters: running ? snapshot.meters : 0,
+        routeStartedAt: running ? session?.startedAt : null,
+        routeActiveSeconds: running ? snapshot.activeSeconds : 0,
+        routeActiveSince: snapshot.activeSince,
+        clearRouteActiveSince: snapshot.activeSince == null,
+        routePoints: running ? snapshot.points : 0,
+        routeWeakSignal: running && snapshot.weakSignal,
+        routeGpsLost: running && snapshot.gpsLost,
+        clearInterruptedRoute: running || event.interrupted == false,
+        isOffline: _bootstrapOffline || routeOffline,
+        trackingMessage: running ? message : null,
+        clearTrackingMessage: !running,
+        errorMessage: failedStop ? message : null,
+        clearError: !failedStop,
       ),
     );
   }
@@ -2515,5 +2877,16 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
     final random = Random.secure();
     final bytes = List<int>.generate(32, (_) => random.nextInt(256));
     return base64Url.encode(bytes).replaceAll('=', '');
+  }
+}
+
+class _ResumeObserver with WidgetsBindingObserver {
+  _ResumeObserver(this.onResumed);
+
+  final void Function() onResumed;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    if (lifecycle == AppLifecycleState.resumed) onResumed();
   }
 }

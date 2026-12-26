@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/mobile_app_controller.dart';
+import '../ui/ui.dart';
 
 /// Só monta o mapa depois que a chave do Google Maps foi entregue ao iPhone.
 ///
@@ -45,28 +46,47 @@ class _MapsConfigGateState extends ConsumerState<MapsConfigGate> {
     final error = state?.mapsConfigError;
     return ColoredBox(
       key: const ValueKey('maps-config-pending'),
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      color: AppColors.graySoft,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (error == null)
-                const CircularProgressIndicator()
-              else
-                const Icon(Icons.error_outline_rounded, size: 36),
-              const SizedBox(height: 12),
-              Text(error ?? 'Preparando o mapa…', textAlign: TextAlign.center),
-              if (error != null) ...[
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _configure,
-                  child: const Text('Tentar novamente'),
+          child: error == null
+              ? const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppSkeleton.lines(count: 3),
+                    SizedBox(height: 4),
+                    Text(
+                      'Preparando o mapa…',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+                    ),
+                  ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const AppIcon(
+                      AppIcons.alerta,
+                      size: 32,
+                      color: AppColors.amber,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AppButton.secondary(
+                      label: 'Tentar novamente',
+                      onPressed: _configure,
+                    ),
+                  ],
                 ),
-              ],
-            ],
-          ),
         ),
       ),
     );

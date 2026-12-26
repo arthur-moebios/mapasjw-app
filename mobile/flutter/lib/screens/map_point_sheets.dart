@@ -3,8 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../data/mobile_api.dart';
+import '../location/ui/directions.dart';
 import '../models/mobile_models.dart';
 import '../state/mobile_app_controller.dart';
+import '../ui/ui.dart';
+import 'casa_shared.dart';
+import 'location_point_picker.dart';
 
 /// Dica mostrada junto aos mapas que aceitam marcar pontos.
 const String mapPointLongPressHint =
@@ -50,46 +54,29 @@ Future<void> addMapPointAtCurrentLocation(
   BuildContext context,
   WidgetRef ref,
 ) async {
-  final controller = ref.read(mobileAppControllerProvider.notifier);
-  final messenger = ScaffoldMessenger.of(context);
-  messenger.showSnackBar(
-    const SnackBar(content: Text('Buscando sua localização…')),
-  );
-  final error = await controller.locateCurrentPosition();
-  messenger.hideCurrentSnackBar();
-  if (error != null) {
-    messenger.showSnackBar(SnackBar(content: Text(error)));
-    return;
-  }
-  final position = ref
-      .read(mobileAppControllerProvider)
-      .asData
-      ?.value
-      .currentPosition;
+  final position = await askMyPosition(context, ref);
   if (position == null || !context.mounted) return;
   await showMapPointFormSheet(context, position: position);
 }
 
 /// Formulário para marcar um ponto novo ou editar/remover um existente.
-Future<void> showMapPointFormSheet(
+/// Devolve `true` se o ponto foi salvo.
+Future<bool> showMapPointFormSheet(
   BuildContext context, {
   required LatLng position,
   MapPoint? existing,
-}) => showModalBottomSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  showDragHandle: true,
-  useSafeArea: true,
-  builder: (_) => MapPointFormSheet(position: position, existing: existing),
-);
+}) async =>
+    await showAppSheet<bool>(
+      context,
+      title: existing == null ? 'Adicionar ponto' : 'Editar ponto',
+      builder: (_) => MapPointFormSheet(position: position, existing: existing),
+    ) ??
+    false;
 
-/// Detalhes de um ponto; quem pode gerenciar vê Editar e Remover.
+/// Detalhes de um ponto; quem pode gerenciar vê Editar e Apagar.
 Future<void> showMapPointDetailsSheet(BuildContext context, MapPoint point) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      useSafeArea: true,
+    showAppSheet<void>(
+      context,
       builder: (_) => MapPointDetailsSheet(point: point),
     );
 
@@ -107,88 +94,127 @@ class MapPointDetailsSheet extends ConsumerWidget {
             ?.value
             .canManageMapPoints ??
         false;
-    final theme = Theme.of(context);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _TypeDot(color: point.color, icon: point.icon),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    point.title.isNotEmpty ? point.title : point.type,
-                    style: theme.textTheme.titleLarge,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _TypeDot(color: point.color, icon: point.icon),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  point.title.isNotEmpty ? point.title : point.type,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Chip(
-              avatar: CircleAvatar(backgroundColor: point.color, radius: 6),
-              label: Text(point.type),
-            ),
-            if (point.address.isNotEmpty || point.notes.isNotEmpty)
-              const Divider(height: 24),
-            if (point.address.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  Icons.place_outlined,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                title: Text(point.address),
-              ),
-            if (point.address.isNotEmpty && point.notes.isNotEmpty)
-              const Divider(height: 1),
-            if (point.notes.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  Icons.notes_rounded,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                title: Text(point.notes),
-              ),
-            if (canManage) ...[
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                key: const ValueKey('map-point-edit'),
-                onPressed: () {
-                  Navigator.pop(context);
-                  showMapPointFormSheet(
-                    context,
-                    position: point.position,
-                    existing: point,
-                  );
-                },
-                icon: const Icon(Icons.edit_outlined),
-                label: const Text('Editar ponto'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                key: const ValueKey('map-point-remove'),
-                onPressed: () => _confirmRemove(context, ref, point),
-                icon: const Icon(Icons.delete_outline_rounded),
-                label: const Text('Remover ponto'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  foregroundColor: theme.colorScheme.error,
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: point.color.withValues(alpha: .15),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                point.type,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: HSLColor.fromColor(point.color)
+                      .withLightness(.3)
+                      .toColor(),
+                ),
+              ),
+            ),
+          ),
+          if (point.address.isNotEmpty) _Line(AppIcons.pino, point.address),
+          if (point.notes.isNotEmpty) _Line(AppIcons.lapis, point.notes),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: DistanceLabel(
+              to: point.position,
+              style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+            ),
+          ),
+          const SizedBox(height: 14),
+          AppButton.secondary(
+            key: const ValueKey('map-point-directions'),
+            label: 'Como chegar',
+            icon: AppIcons.comoChegar,
+            expand: true,
+            onPressed: () => showDirectionsSheet(
+              context,
+              destination: point.position,
+              label: point.title.isNotEmpty ? point.title : point.type,
+            ),
+          ),
+          if (canManage) ...[
+            const SizedBox(height: 8),
+            AppButton.primary(
+              key: const ValueKey('map-point-edit'),
+              label: 'Editar ponto',
+              icon: AppIcons.lapis,
+              expand: true,
+              onPressed: () {
+                Navigator.pop(context);
+                showMapPointFormSheet(
+                  context,
+                  position: point.position,
+                  existing: point,
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            AppButton.danger(
+              key: const ValueKey('map-point-remove'),
+              label: 'Apagar ponto',
+              icon: AppIcons.lixeira,
+              onPressed: () => _confirmRemove(context, ref, point),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
+}
+
+class _Line extends StatelessWidget {
+  const _Line(this.icon, this.text);
+
+  final String icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AppIcon(icon, size: 18, color: AppColors.inkWeak),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(
+              fontSize: 14.5,
+              height: 1.35,
+              color: AppColors.ink,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 Future<bool> _confirmRemove(
@@ -196,40 +222,32 @@ Future<bool> _confirmRemove(
   WidgetRef ref,
   MapPoint point,
 ) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('Remover este ponto?'),
-      content: Text(
+  final confirmed = await AppDialog.confirm(
+    context,
+    title: 'Apagar este ponto?',
+    message:
         'O ponto “${point.title.isNotEmpty ? point.title : point.type}” '
         'sairá do mapa para todos. Isso não pode ser desfeito.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Remover'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Apagar',
+    destructive: true,
   );
-  if (confirmed != true || !context.mounted) return false;
-  final messenger = ScaffoldMessenger.of(context);
+  if (!confirmed || !context.mounted) return false;
   final navigator = Navigator.of(context);
   try {
     await ref
         .read(mobileAppControllerProvider.notifier)
         .deleteMapPoint(point.id);
     navigator.pop();
-    messenger.showSnackBar(const SnackBar(content: Text('Ponto removido.')));
+    if (context.mounted) showAppToast(context, 'Ponto apagado.');
     return true;
   } on Object catch (error) {
-    messenger.showSnackBar(
-      SnackBar(content: Text(MobileApi.messageForError(error))),
-    );
+    if (context.mounted) {
+      showAppToast(
+        context,
+        MobileApi.messageForError(error),
+        tone: AppStatusTone.red,
+      );
+    }
     return false;
   }
 }
@@ -248,8 +266,10 @@ class _MapPointFormSheetState extends ConsumerState<MapPointFormSheet> {
   late final TextEditingController _title;
   late final TextEditingController _address;
   late final TextEditingController _notes;
+  late LatLng _position = widget.position;
   int? _typeId;
   bool _saving = false;
+  bool _locating = false;
   String? _error;
 
   @override
@@ -276,6 +296,31 @@ class _MapPointFormSheetState extends ConsumerState<MapPointFormSheet> {
       types.where((type) => type.isDoNotVisit).firstOrNull?.id ??
       types.firstOrNull?.id;
 
+  Future<void> _useMyPosition() async {
+    setState(() => _locating = true);
+    final position = await askMyPosition(context, ref);
+    if (!mounted) return;
+    setState(() {
+      _locating = false;
+      if (position != null) _position = position;
+    });
+  }
+
+  Future<void> _pickOnMap() async {
+    final picked = await pickLocationWithAddress(
+      context,
+      initial: _position,
+      fallbackCenter: _position,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _position = picked.point;
+      if (_address.text.trim().isEmpty && picked.address != null) {
+        _address.text = picked.address!;
+      }
+    });
+  }
+
   Future<void> _save() async {
     final types =
         ref.read(mobileAppControllerProvider).asData?.value.mapPointTypes ??
@@ -290,7 +335,6 @@ class _MapPointFormSheetState extends ConsumerState<MapPointFormSheet> {
       _error = null;
     });
     final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
     final isEdit = widget.existing != null;
     try {
       await ref.read(mobileAppControllerProvider.notifier).saveMapPoint({
@@ -298,17 +342,17 @@ class _MapPointFormSheetState extends ConsumerState<MapPointFormSheet> {
         'title': _title.text.trim(),
         'address': _address.text.trim(),
         'notes': _notes.text.trim(),
-        'latitude': widget.position.latitude,
-        'longitude': widget.position.longitude,
+        'latitude': _position.latitude,
+        'longitude': _position.longitude,
       }, pointId: widget.existing?.id);
-      navigator.pop();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            isEdit ? 'Ponto atualizado.' : 'Ponto marcado no mapa.',
-          ),
-        ),
-      );
+      navigator.pop(true);
+      if (mounted) {
+        showAppToast(
+          context,
+          isEdit ? 'Ponto atualizado.' : 'Ponto marcado no mapa.',
+          tone: AppStatusTone.green,
+        );
+      }
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
@@ -323,157 +367,241 @@ class _MapPointFormSheetState extends ConsumerState<MapPointFormSheet> {
     final types =
         ref.watch(mobileAppControllerProvider).asData?.value.mapPointTypes ??
         const <MapPointType>[];
-    final theme = Theme.of(context);
     final existing = widget.existing;
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                existing == null ? 'Adicionar ponto' : 'Editar ponto',
-                style: theme.textTheme.titleLarge,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Local: ${widget.position.latitude.toStringAsFixed(5)}, '
-                '${widget.position.longitude.toStringAsFixed(5)}',
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 14),
-              Text('Tipo de ponto', style: theme.textTheme.labelLarge),
-              const SizedBox(height: 8),
-              if (types.isEmpty)
-                const Text('Nenhum tipo de ponto disponível.')
-              else
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final type in types)
-                      ChoiceChip(
-                        key: ValueKey('map-point-type-${type.id}'),
-                        selected: _effectiveTypeId(types) == type.id,
-                        onSelected: _saving
-                            ? null
-                            : (_) => setState(() => _typeId = type.id),
-                        avatar: type.icon != null
-                            ? Text(type.icon!)
-                            : CircleAvatar(
-                                backgroundColor: type.color,
-                                radius: 7,
-                              ),
-                        label: Text(type.name),
-                        selectedColor: type.color.withValues(alpha: 0.28),
-                        side: BorderSide(color: type.color),
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                      ),
-                  ],
-                ),
-              const SizedBox(height: 16),
-              TextField(
-                key: const ValueKey('map-point-title'),
-                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 72),
-                controller: _title,
-                enabled: !_saving,
-                textCapitalization: TextCapitalization.sentences,
-                maxLength: 191,
-                decoration: const InputDecoration(
-                  labelText: 'Título (opcional)',
-                  hintText: 'Ex.: Casa do portão azul',
-                ),
-              ),
-              TextField(
-                key: const ValueKey('map-point-address'),
-                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 72),
-                controller: _address,
-                enabled: !_saving,
-                textCapitalization: TextCapitalization.words,
-                maxLength: 191,
-                decoration: const InputDecoration(
-                  labelText: 'Endereço (opcional)',
-                  hintText: 'Rua e número',
-                ),
-              ),
-              TextField(
-                key: const ValueKey('map-point-notes'),
-                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 72),
-                controller: _notes,
-                enabled: !_saving,
-                textCapitalization: TextCapitalization.sentences,
-                minLines: 2,
-                maxLines: 4,
-                maxLength: 2000,
-                decoration: const InputDecoration(
-                  labelText: 'Observação (opcional)',
-                  hintText: 'Algo que os outros precisam saber',
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    _error!,
-                    key: const ValueKey('map-point-error'),
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _saving ? null : () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(52),
-                      ),
-                      child: const Text('Cancelar'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      key: const ValueKey('map-point-save'),
-                      onPressed: _saving ? null : _save,
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(52),
-                      ),
-                      child: _saving
-                          ? const SizedBox.square(
-                              dimension: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Salvar'),
-                    ),
-                  ),
-                ],
-              ),
-              if (existing != null) ...[
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  key: const ValueKey('map-point-form-remove'),
-                  onPressed: _saving
-                      ? null
-                      : () => _confirmRemove(context, ref, existing),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  label: const Text('Remover ponto'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: theme.colorScheme.error,
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                ),
-              ],
-            ],
-          ),
+    Widget label(String t) => Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
+      child: Text(
+        t.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+          color: AppColors.inkWeak,
         ),
       ),
     );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const AppIcon(AppIcons.pino, size: 18, color: AppColors.inkWeak),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ponto marcado no mapa',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: AppColors.inkMid,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton.secondary(
+                  key: const ValueKey('map-point-use-here'),
+                  label: existing == null ? 'Minha posição' : 'Mover para cá',
+                  icon: AppIcons.localizacao,
+                  loading: _locating,
+                  onPressed: _saving || _locating ? null : _useMyPosition,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: AppButton.secondary(
+                  key: const ValueKey('map-point-pick'),
+                  label: 'No mapa',
+                  icon: AppIcons.mapa,
+                  onPressed: _saving ? null : _pickOnMap,
+                ),
+              ),
+            ],
+          ),
+          label('Tipo de ponto'),
+          if (types.isEmpty)
+            const Text(
+              'Nenhum tipo de ponto disponível.',
+              style: TextStyle(color: AppColors.inkMid),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final type in types)
+                  _TypeChoice(
+                    key: ValueKey('map-point-type-${type.id}'),
+                    type: type,
+                    selected: _effectiveTypeId(types) == type.id,
+                    onTap: _saving
+                        ? null
+                        : () => setState(() => _typeId = type.id),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('map-point-title'),
+            scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 72),
+            controller: _title,
+            enabled: !_saving,
+            textCapitalization: TextCapitalization.sentences,
+            maxLength: 191,
+            decoration: const InputDecoration(
+              labelText: 'Título (opcional)',
+              hintText: 'Ex.: Casa do portão azul',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey('map-point-address'),
+            scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 72),
+            controller: _address,
+            enabled: !_saving,
+            textCapitalization: TextCapitalization.words,
+            maxLength: 191,
+            decoration: const InputDecoration(
+              labelText: 'Endereço (opcional)',
+              hintText: 'Rua e número',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey('map-point-notes'),
+            scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 72),
+            controller: _notes,
+            enabled: !_saving,
+            textCapitalization: TextCapitalization.sentences,
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 2000,
+            decoration: const InputDecoration(
+              labelText: 'Observação (opcional)',
+              hintText: 'Algo que os outros precisam saber',
+              counterText: '',
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                key: const ValueKey('map-point-error'),
+                style: const TextStyle(color: AppColors.danger, fontSize: 14),
+              ),
+            ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton.secondary(
+                  label: 'Cancelar',
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AppButton.primary(
+                  key: const ValueKey('map-point-save'),
+                  label: 'Salvar',
+                  loading: _saving,
+                  onPressed: _saving ? null : _save,
+                ),
+              ),
+            ],
+          ),
+          if (existing != null) ...[
+            const SizedBox(height: 4),
+            AppButton.danger(
+              key: const ValueKey('map-point-form-remove'),
+              label: 'Apagar ponto',
+              icon: AppIcons.lixeira,
+              onPressed: _saving
+                  ? null
+                  : () => _confirmRemove(context, ref, existing),
+            ),
+          ],
+        ],
+      ),
+    );
   }
+}
+
+class _TypeChoice extends StatelessWidget {
+  const _TypeChoice({
+    required this.type,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final MapPointType type;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Center(
+          widthFactor: 1,
+          child: Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: selected
+                  ? type.color.withValues(alpha: .16)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: selected ? type.color : AppColors.borderStrong,
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (type.icon != null)
+                  Text(type.icon!)
+                else
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: type.color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                const SizedBox(width: 7),
+                Text(
+                  type.name,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _TypeDot extends StatelessWidget {
@@ -483,8 +611,16 @@ class _TypeDot extends StatelessWidget {
   final String? icon;
 
   @override
-  Widget build(BuildContext context) => CircleAvatar(
-    backgroundColor: color.withValues(alpha: 0.2),
-    child: icon != null ? Text(icon!) : Icon(Icons.place_rounded, color: color),
+  Widget build(BuildContext context) => Container(
+    width: 40,
+    height: 40,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.18),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    alignment: Alignment.center,
+    child: icon != null
+        ? Text(icon!, style: const TextStyle(fontSize: 18))
+        : AppIcon(AppIcons.pino, size: 20, color: color),
   );
 }

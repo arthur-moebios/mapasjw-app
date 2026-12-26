@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/attendance.dart';
 import '../state/mobile_app_controller.dart';
+import '../ui/ui.dart';
+import 'native_state_message.dart';
 
 /// Consulta do cronômetro das partes das reuniões (somente leitura).
 class TimersScreen extends ConsumerStatefulWidget {
@@ -33,10 +35,10 @@ class _TimersScreenState extends ConsumerState<TimersScreen> {
       }
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Cronômetros')),
+    return AppPage(
+      title: 'Cronômetros',
       body: congregationId == null
-          ? const _Message(
+          ? const StateMessage(
               icon: Icons.apartment_outlined,
               title: 'Escolha uma congregação',
               message:
@@ -47,35 +49,29 @@ class _TimersScreenState extends ConsumerState<TimersScreen> {
   }
 
   Widget _content(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null && _days.isEmpty) {
-      return _Message(
-        icon: Icons.cloud_off_outlined,
-        title: 'Não foi possível carregar',
-        message: _error is StateError
-            ? (_error! as StateError).message.toString()
-            : 'Verifique a conexão e tente novamente.',
-        action: TextButton.icon(
-          onPressed: _reload,
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('Tentar novamente'),
-        ),
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: AppSkeleton.cards(count: 2),
       );
+    }
+    if (_error != null && _days.isEmpty) {
+      return LoadErrorView(error: _error, onRetry: _reload);
     }
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
         children: [
           if (!_available)
-            const _Message(
+            const StateMessage(
               icon: Icons.hourglass_empty_rounded,
               title: 'Histórico ainda indisponível',
               message: 'O histórico do cronômetro ainda não está disponível neste servidor.',
             )
           else if (_days.isEmpty)
-            const _Message(
+            const StateMessage(
               icon: Icons.timer_off_outlined,
               title: 'Nenhum cronômetro recebido',
               message: 'Quando o painel do Salão do Reino enviar as partes medidas de uma reunião, elas aparecem aqui.',
@@ -83,25 +79,21 @@ class _TimersScreenState extends ConsumerState<TimersScreen> {
           else ...[
             ..._days.map((day) => _DayCard(day: day)),
             if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
                 child: Text(
                   'Não foi possível carregar mais. Tente novamente.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(color: AppColors.danger),
                 ),
               ),
             if (_hasMore)
               Center(
-                child: _loadingMore
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: CircularProgressIndicator(),
-                      )
-                    : OutlinedButton(
-                        onPressed: _more,
-                        child: const Text('Carregar mais'),
-                      ),
+                child: AppButton.secondary(
+                  label: 'Carregar mais',
+                  loading: _loadingMore,
+                  onPressed: _more,
+                ),
               ),
           ],
         ],
@@ -181,20 +173,23 @@ class _DayCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(longDateLabel(day.date), style: theme.textTheme.titleMedium),
+            Text(
+              longDateLabel(day.date),
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink,
+              ),
+            ),
             Text(
               day.typeLabel,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+              style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
             ),
             for (final room in day.rooms) _RoomSection(room: room),
           ],
@@ -211,11 +206,6 @@ class _RoomSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: colors.onSurfaceVariant,
-    );
     final children = <Widget>[];
     String? lastSection;
     for (final part in room.parts) {
@@ -223,11 +213,13 @@ class _RoomSection extends StatelessWidget {
       if (section != null && section != lastSection) {
         children.add(
           Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 2),
+            padding: const EdgeInsets.only(top: 12, bottom: 2),
             child: Text(
               sectionTitle(section),
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: colors.secondary,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
               ),
             ),
           ),
@@ -236,50 +228,60 @@ class _RoomSection extends StatelessWidget {
       }
       children.add(_PartRow(part: part));
     }
+    final dif = DiferencaDeTempo.de(room.differenceSeconds);
     return Padding(
       padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            room.label,
-            style: theme.textTheme.titleSmall?.copyWith(color: colors.primary),
-          ),
-          ...children,
-          const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Total · previsto ${formatSeconds(room.totalPlannedSeconds)}'
-                  ' · usado ${formatSeconds(room.totalUsedSeconds)}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              room.label,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
+            ...children,
+            const Divider(height: 24, color: AppColors.border),
+            Text(
+              'Total · previsto ${formatSeconds(room.totalPlannedSeconds)}'
+              ' · usado ${formatSeconds(room.totalUsedSeconds)}',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${room.measuredParts} de ${room.totalParts} partes medidas',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.inkMid,
+                    ),
                   ),
                 ),
-              ),
-              Builder(
-                builder: (_) {
-                  final dif = DiferencaDeTempo.de(room.differenceSeconds);
-                  return Semantics(
-                    label: dif.descricao,
-                    child: Text(
-                      dif.texto,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: dif.estourou ? colors.error : null,
-                      ),
+                Semantics(
+                  label: dif.descricao,
+                  child: Text(
+                    dif.texto,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: dif.estourou ? AppColors.danger : AppColors.ink,
                     ),
-                  );
-                },
-              ),
-            ],
-          ),
-          Text(
-            '${room.measuredParts} de ${room.totalParts} partes medidas',
-            style: muted,
-          ),
-        ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -292,55 +294,50 @@ class _PartRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: colors.onSurfaceVariant,
-    );
     final who = [
       if (part.assignee != null) part.assignee!,
       if (part.assistant != null) 'Ajudante: ${part.assistant}',
     ].join(' · ');
-    final overtimeStyle = theme.textTheme.bodyMedium?.copyWith(
-      color: part.overtime ? colors.error : null,
-      fontWeight: part.overtime ? FontWeight.w700 : null,
+    final dif = DiferencaDeTempo.de(part.differenceSeconds);
+    final usedStyle = TextStyle(
+      fontSize: 15,
+      color: part.overtime ? AppColors.danger : AppColors.ink,
+      fontWeight: part.overtime ? FontWeight.w800 : FontWeight.w600,
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(part.title, style: theme.textTheme.bodyMedium),
-          if (who.isNotEmpty) Text(who, style: muted),
-          const SizedBox(height: 2),
-          Row(
+          Text(
+            part.title,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          if (who.isNotEmpty)
+            Text(
+              who,
+              style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+            ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 16,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  'Previsto ${formatSeconds(part.plannedSeconds)}',
-                  style: muted,
-                ),
+              Text(
+                'Previsto ${formatSeconds(part.plannedSeconds)}',
+                style: const TextStyle(fontSize: 15, color: AppColors.inkMid),
               ),
-              Expanded(
-                child: Text(
-                  'Usado ${formatSeconds(part.usedSeconds)}',
-                  style: overtimeStyle,
-                ),
+              Text(
+                'Usado ${formatSeconds(part.usedSeconds)}',
+                style: usedStyle,
               ),
-              Builder(
-                builder: (_) {
-                  final dif = DiferencaDeTempo.de(part.differenceSeconds);
-                  return Semantics(
-                    label: dif.descricao,
-                    child: Text(
-                      dif.texto,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: dif.estourou ? colors.error : null,
-                        fontWeight: dif.estourou ? FontWeight.w700 : null,
-                      ),
-                    ),
-                  );
-                },
+              Semantics(
+                label: dif.descricao,
+                child: AppStatusChip(
+                  dif.texto,
+                  dif.estourou ? AppStatusTone.red : AppStatusTone.gray,
+                ),
               ),
             ],
           ),
@@ -348,40 +345,4 @@ class _PartRow extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 4),
-          Text(message, textAlign: TextAlign.center),
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    ),
-  );
 }

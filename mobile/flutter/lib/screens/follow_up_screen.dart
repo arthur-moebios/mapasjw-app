@@ -6,7 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/mobile_api.dart';
 import '../models/follow_up.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
+import '../ui/ui.dart';
+import 'casa_shared.dart';
 import 'outing_work_screen.dart';
 
 /// Cores dos três estados: pendente cinza (vazio), em andamento âmbar (pede
@@ -19,6 +20,12 @@ Color followUpStateColor(CoverageState state) => switch (state) {
   CoverageState.pending => followUpPendingColor,
   CoverageState.inProgress => followUpProgressColor,
   CoverageState.done => followUpDoneColor,
+};
+
+AppStatusTone _tone(CoverageState state) => switch (state) {
+  CoverageState.pending => AppStatusTone.gray,
+  CoverageState.inProgress => AppStatusTone.amber,
+  CoverageState.done => AppStatusTone.green,
 };
 
 /// Uma cor por dia da semana (domingo a sábado) para ler a disponibilidade.
@@ -49,120 +56,94 @@ String _daysText(int? days) {
   return 'há ${(days / 30).round()} meses';
 }
 
-/// Acompanhamento do território: cobertura por ano de serviço, cartões em
-/// aberto, S-13-T e disponibilidade dos dirigentes.
-class FollowUpScreen extends StatefulWidget {
-  const FollowUpScreen({required this.active, super.key});
+/// Seções do acompanhamento: no visual novo cada uma é uma seção do módulo
+/// (Casa em casa ou Pessoas), sem abas internas.
+enum FollowUpSection {
+  coverage('Cobertura'),
+  openCards('Em aberto'),
+  s13('S-13-T'),
+  leaders('Dirigentes');
 
-  /// A aba está selecionada. As abas só carregam dados na primeira vez que
-  /// ficam visíveis: o app constrói todas de uma vez ao abrir.
-  final bool active;
+  const FollowUpSection(this.label);
 
-  @override
-  State<FollowUpScreen> createState() => _FollowUpScreenState();
+  final String label;
 }
 
-class _FollowUpScreenState extends State<FollowUpScreen> {
-  bool _seen = false;
+class FollowUpScreen extends StatelessWidget {
+  const FollowUpScreen({required this.section, super.key});
+
+  final FollowUpSection section;
 
   @override
-  Widget build(BuildContext context) {
-    _seen = _seen || widget.active;
-    if (!_seen) return const SizedBox.shrink();
-    return const DefaultTabController(
-      length: 4,
-      child: Column(
-        children: [
-          Material(
-            child: TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              tabs: [
-                Tab(text: 'Cobertura'),
-                Tab(text: 'Em aberto'),
-                Tab(text: 'S-13'),
-                Tab(text: 'Dirigentes'),
-              ],
-            ),
-          ),
-          Expanded(
-            child: TabBarView(
-              children: [
-                _CoverageTab(),
-                _OpenCardsTab(),
-                _S13Tab(),
-                _AvailabilityTab(),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppPage(
+    title: section.label,
+    body: switch (section) {
+      FollowUpSection.coverage => const _CoverageTab(),
+      FollowUpSection.openCards => const _OpenCardsTab(),
+      FollowUpSection.s13 => const _S13Tab(),
+      FollowUpSection.leaders => const _AvailabilityTab(),
+    },
+  );
 }
 
-/// Mensagem centralizada (erro, vazio) com ação opcional.
-class _Notice extends StatelessWidget {
-  const _Notice({
-    required this.icon,
-    required this.text,
-    this.actionLabel,
-    this.onAction,
-  });
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
 
-  final IconData icon;
   final String text;
-  final String? actionLabel;
-  final VoidCallback? onAction;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40),
-          const SizedBox(height: 12),
-          Text(text, textAlign: TextAlign.center),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
-          ],
-        ],
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 20, 2, 8),
+    child: Text(
+      text.toUpperCase(),
+      style: const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1.2,
+        color: AppColors.inkWeak,
       ),
     ),
   );
 }
 
-class _StateChip extends StatelessWidget {
-  const _StateChip(this.state, {this.label});
+/// Botão "Ano de serviço 2027 ⌄" que abre a folha com os anos.
+class _YearButton extends StatelessWidget {
+  const _YearButton({
+    required this.year,
+    required this.years,
+    required this.onPick,
+  });
 
-  final CoverageState state;
-  final String? label;
+  final int year;
+  final List<int> years;
+  final ValueChanged<int> onPick;
 
   @override
-  Widget build(BuildContext context) {
-    final color = followUpStateColor(state);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label ?? state.label,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
+  Widget build(BuildContext context) => AppButton.secondary(
+    key: const ValueKey('ano-servico'),
+    label: 'Ano de serviço $year',
+    icon: AppIcons.calendario,
+    onPressed: () async {
+      final picked = await showAppSheet<int>(
+        context,
+        title: 'Ano de serviço',
+        builder: (ctx) => AppSheetGroup(
+          children: [
+            for (final y in years)
+              AppSheetItem(
+                label: '$y  ·  set/${y - 1} a ago/$y',
+                selected: y == year,
+                onTap: () => Navigator.pop(ctx, y),
+              ),
+          ],
         ),
-      ),
-    );
-  }
+      );
+      if (picked != null && picked != year) onPick(picked);
+    },
+  );
 }
 
-/// Base das quatro abas: carrega uma vez, mantém o estado e permite recarregar.
+/// Base das quatro seções: carrega uma vez, mantém o estado e permite recarregar.
 abstract class _LoadingTabState<T extends ConsumerStatefulWidget, D>
     extends ConsumerState<T>
     with AutomaticKeepAliveClientMixin<T> {
@@ -201,6 +182,21 @@ abstract class _LoadingTabState<T extends ConsumerStatefulWidget, D>
       });
     }
   }
+
+  /// Esqueleto, erro com "Tentar de novo" ou null quando há dado para mostrar.
+  Widget? stateOrNull() {
+    if (loading && data == null) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: AppSkeleton.cards(count: 3),
+      );
+    }
+    if (error != null && data == null) {
+      return AppErrorState(message: error!, onRetry: reload);
+    }
+    if (data == null) return const SizedBox.shrink();
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +212,7 @@ class _CoverageTab extends ConsumerStatefulWidget {
 
 class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
   int _year = _currentServiceYear();
+  final Set<String> _expanded = {};
 
   @override
   Future<CoverageData> fetch() =>
@@ -224,85 +221,92 @@ class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final d = data;
-    if (loading && d == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (error != null && d == null) {
-      return _Notice(
-        icon: Icons.error_outline_rounded,
-        text: error!,
-        actionLabel: 'Tentar de novo',
-        onAction: reload,
-      );
-    }
-    if (d == null) return const SizedBox.shrink();
+    final early = stateOrNull();
+    if (early != null) return early;
+    final d = data!;
     if (d.totalCards == 0) {
-      return const _Notice(
-        icon: Icons.route_outlined,
-        text: 'Nenhum cartão de rua ativo.',
+      return const AppEmpty(
+        icon: AppIcons.cartas,
+        message: 'Nenhum cartão de rua ativo.',
       );
     }
-    final theme = Theme.of(context);
     final canRegister =
         ref.watch(mobileAppControllerProvider).value?.canManageTerritoryCards ??
         false;
+    final current = _currentServiceYear();
     return RefreshIndicator(
       onRefresh: reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
-          _yearPicker(),
-          const SizedBox(height: 8),
-          _hero(theme, d),
+          if (error != null) AppOfflineBanner(message: error!),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _YearButton(
+              year: _year,
+              years: [for (var y = current; y >= current - 4; y--) y],
+              onPick: (y) {
+                setState(() => _year = y);
+                unawaited(reload());
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          _hero(d),
           const SizedBox(height: 12),
           _kpis(d),
           for (final alert in d.alerts)
-            Card(
-              color: followUpProgressColor.withValues(alpha: .1),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(alert, style: theme.textTheme.bodySmall),
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.amberSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                alert,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.35,
+                  color: AppColors.amber,
+                ),
               ),
             ),
-          const SizedBox(height: 8),
-          Text(
-            'Acompanhamento do fechamento',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 6),
+          const _Heading('Acompanhamento do fechamento'),
           _boardColumn(
-            d,
+            'meio',
             'Meio de semana',
             'Residencial e comercial. Em andamento primeiro, depois os pendentes do mais antigo.',
             d.board.weekday,
+            d,
             canRegister,
           ),
           _boardColumn(
-            d,
+            'fim',
             'Fim de semana',
             'Fim de semana e isolado (só sábado e domingo). Mesma ordem.',
             d.board.weekend,
+            d,
             canRegister,
           ),
           _boardColumn(
-            d,
+            'antigo',
             'Trabalho mais antigo',
             'Há mais tempo sem passagem ou conclusão.',
             d.board.oldest,
+            d,
             canRegister,
           ),
           _boardColumn(
-            d,
+            'aberto',
             'Iniciados sem finalizar',
             'Com início neste ano e sem conclusão.',
             d.board.unfinished,
+            d,
             canRegister,
             highlight: true,
           ),
-          const SizedBox(height: 8),
           _breakdown('Por grupo', d.byGroup),
           _breakdown('Por tipo', d.byType),
           _breakdown('Por bairro', d.byNeighborhood),
@@ -311,259 +315,153 @@ class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
     );
   }
 
-  Widget _yearPicker() {
-    final current = _currentServiceYear();
-    return Row(
-      children: [
-        const Text(
-          'Ano de serviço',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(width: 12),
-        DropdownButton<int>(
-          value: _year,
-          items: [
-            for (var y = current; y >= current - 4; y--)
-              DropdownMenuItem(
-                value: y,
-                child: Text('$y (set/${y - 1} a ago/$y)'),
-              ),
-          ],
-          onChanged: (value) {
-            if (value == null || value == _year) return;
-            setState(() => _year = value);
-            unawaited(reload());
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _hero(ThemeData theme, CoverageData d) {
+  Widget _hero(CoverageData d) {
     final done = d.done.percentKm;
     Widget segment(CoverageBucket bucket, Color color) => Expanded(
       flex: (bucket.percentKm * 10).round().clamp(0, 1000),
-      child: ColoredBox(color: color, child: const SizedBox(height: 18)),
+      child: ColoredBox(color: color, child: const SizedBox(height: 14)),
     );
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 10,
-              children: [
-                Text(
-                  '${done.toStringAsFixed(0)}%',
-                  style: theme.textTheme.displaySmall?.copyWith(
-                    color: followUpDoneColor,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                Text(
-                  'do território concluído em ${d.year} · ${d.done.cards} de ${d.totalCards} cartões',
-                  style: theme.textTheme.bodyMedium,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: Row(
-                children: [
-                  segment(d.done, followUpDoneColor),
-                  segment(d.inProgress, followUpProgressColor),
-                  segment(d.pending, followUpPendingColor),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 16,
-              runSpacing: 4,
-              children: [
-                _legend(CoverageState.done, d.done),
-                _legend(CoverageState.inProgress, d.inProgress),
-                _legend(CoverageState.pending, d.pending),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _legend(CoverageState state, CoverageBucket bucket) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(Icons.circle, size: 11, color: followUpStateColor(state)),
-      const SizedBox(width: 6),
-      Text(
-        '${state.label} ${bucket.cards} · ${bucket.km.toStringAsFixed(1)} km',
-      ),
-    ],
-  );
-
-  Widget _kpis(CoverageData d) {
-    Widget tile(String value, String label, {Color? color}) => Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: color,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ),
-    );
-    final tiles = <Widget>[
-      tile('${d.totalKm.toStringAsFixed(1)} km', 'território total'),
-      tile(
-        '${d.kmLeft.toStringAsFixed(1)} km',
-        'restante a cobrir',
-        color: followUpProgressColor,
-      ),
-      tile(d.perWeek.toStringAsFixed(2), 'cartões concluídos por semana'),
-      tile(_formatDate(d.forecastDate), 'previsão de término'),
-      if (d.unfinishedCount > 0)
-        tile(
-          '${d.unfinishedCount}',
-          'iniciados sem finalizar (confira se faltou concluir)',
-          color: followUpProgressColor,
-        ),
-    ];
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
-      childAspectRatio: 2.1,
-      children: tiles,
-    );
-  }
-
-  Widget _boardColumn(
-    CoverageData d,
-    String title,
-    String rule,
-    List<CoverageBoardItem> items,
-    bool canRegister, {
-    bool highlight = false,
-  }) {
-    final theme = Theme.of(context);
-    return Card(
-      shape: highlight && items.isNotEmpty
-          ? RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: const BorderSide(color: followUpProgressColor, width: 1.5),
-            )
-          : null,
-      child: ExpansionTile(
-        shape: const Border(),
-        collapsedShape: const Border(),
-        initiallyExpanded: highlight && items.isNotEmpty,
-        title: Text(
-          '$title (${items.length})',
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        subtitle: Text(
-          rule,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (items.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(8),
-              child: Text('Nada pendente aqui.'),
+          Text(
+            '${done.toStringAsFixed(0)}%',
+            style: const TextStyle(
+              fontSize: 36,
+              fontWeight: FontWeight.w900,
+              height: 1.1,
+              color: followUpDoneColor,
             ),
-          for (var i = 0; i < items.take(6).length; i++) ...[
-            if (i > 0) const Divider(height: 1),
-            _boardTile(d, items[i], canRegister),
-          ],
-          if (items.length > 6)
-            ExpansionTile(
-              shape: const Border(),
-              collapsedShape: const Border(),
-              tilePadding: EdgeInsets.zero,
-              title: Text('ver todos (${items.length})'),
+          ),
+          Text(
+            'do território concluído em ${d.year} · ${d.done.cards} de ${d.totalCards} cartões',
+            style: const TextStyle(fontSize: 14, color: AppColors.inkMid),
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: Row(
               children: [
-                for (final item in items.skip(6))
-                  _boardTile(d, item, canRegister),
+                segment(d.done, followUpDoneColor),
+                segment(d.inProgress, followUpProgressColor),
+                segment(d.pending, AppColors.borderStrong),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          _legend(CoverageState.done, d.done),
+          _legend(CoverageState.inProgress, d.inProgress),
+          _legend(CoverageState.pending, d.pending),
         ],
       ),
     );
   }
 
-  Widget _boardTile(CoverageData d, CoverageBoardItem item, bool canRegister) {
-    final details = <String>[
-      if (item.startedAt != null) 'iniciado em ${_formatDate(item.startedAt)}',
-      if (item.state == CoverageState.inProgress) '${item.daysWorked} dia(s)',
-      if (item.pendency == 'sem_registro')
-        'sem passagem'
-      else if (item.daysIdle != null)
-        'última atividade ${_daysText(item.daysIdle)}',
-    ];
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      title: Text(
-        item.title,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodyMedium
-            ?.copyWith(fontWeight: FontWeight.w600),
+  Widget _legend(CoverageState state, CoverageBucket bucket) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: state == CoverageState.pending
+                ? AppColors.borderStrong
+                : followUpStateColor(state),
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '${state.label} ${bucket.cards} · ${bucket.km.toStringAsFixed(1).replaceAll('.', ',')} km',
+            style: const TextStyle(fontSize: 14, color: AppColors.ink),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _kpis(CoverageData d) {
+    final tiles = <(String, String, Color?)>[
+      (formatKm(d.totalKm), 'território total', null),
+      (formatKm(d.kmLeft), 'restante a cobrir', AppColors.amber),
+      (
+        d.perWeek.toStringAsFixed(2).replaceAll('.', ','),
+        'cartões concluídos por semana',
+        null,
       ),
-      subtitle: details.isEmpty
-          ? null
-          : Text(
-              details.join(' · '),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+      (_formatDate(d.forecastDate), 'previsão de término', null),
+      if (d.unfinishedCount > 0)
+        (
+          '${d.unfinishedCount}',
+          'iniciados sem finalizar (confira se faltou concluir)',
+          AppColors.amber,
+        ),
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = (box.maxWidth - 8) / 2;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final t in tiles)
+              SizedBox(
+                width: w,
+                child: AppCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t.$1,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: t.$3 ?? AppColors.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        t.$2,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          height: 1.25,
+                          color: AppColors.inkMid,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-      trailing: _StateChip(item.state),
-      onTap: () => _showCard(d, item.cardId, canRegister),
+          ],
+        );
+      },
     );
   }
 
-  Widget _breakdown(String title, List<CoverageBreakdownRow> rows) {
-    if (rows.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    return Card(
-      child: ExpansionTile(
-        shape: const Border(),
-        collapsedShape: const Border(),
-        title: Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        children: [
-          for (final row in rows)
+  Widget _boardColumn(
+    String id,
+    String title,
+    String rule,
+    List<CoverageBoardItem> items,
+    CoverageData d,
+    bool canRegister, {
+    bool highlight = false,
+  }) {
+    final all = _expanded.contains('all-$id');
+    final shown = all ? items : items.take(6).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -571,33 +469,164 @@ class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
                     children: [
                       Expanded(
                         child: Text(
-                          row.label,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
+                          title,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                      Text(
-                        '${row.done}/${row.total} · ${row.percentDone.toStringAsFixed(0)}% · '
-                        '${row.kmLeft.toStringAsFixed(1)} km faltam',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                      AppStatusChip(
+                        '${items.length}',
+                        highlight && items.isNotEmpty
+                            ? AppStatusTone.amber
+                            : AppStatusTone.gray,
                       ),
                     ],
                   ),
-                  const SizedBox(height: 3),
-                  LinearProgressIndicator(
-                    value: (row.percentDone / 100).clamp(0, 1).toDouble(),
-                    minHeight: 6,
-                    color: followUpDoneColor,
-                    borderRadius: BorderRadius.circular(999),
+                  const SizedBox(height: 2),
+                  Text(
+                    rule,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.3,
+                      color: AppColors.inkMid,
+                    ),
                   ),
                 ],
               ),
             ),
-        ],
+            const Divider(height: 1, color: AppColors.border),
+            if (items.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Nada pendente aqui.',
+                  style: TextStyle(color: AppColors.inkMid),
+                ),
+              ),
+            for (var i = 0; i < shown.length; i++) ...[
+              if (i > 0) const Divider(height: 1, color: AppColors.border),
+              _boardTile(d, shown[i], canRegister),
+            ],
+            if (items.length > 6) ...[
+              const Divider(height: 1, color: AppColors.border),
+              TextButton(
+                onPressed: () => setState(() {
+                  if (!_expanded.add('all-$id')) _expanded.remove('all-$id');
+                }),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                child: Text(
+                  all ? 'Mostrar menos' : 'Ver todos (${items.length})',
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _boardTile(CoverageData d, CoverageBoardItem item, bool canRegister) {
+    final details = <String>[
+      if (item.startedAt != null) 'iniciado em ${_formatDate(item.startedAt)}',
+      if (item.state == CoverageState.inProgress)
+        '${item.daysWorked} ${item.daysWorked == 1 ? 'dia' : 'dias'}',
+      if (item.pendency == 'sem_registro')
+        'sem passagem'
+      else if (item.daysIdle != null)
+        'última atividade ${_daysText(item.daysIdle)}',
+    ];
+    return AppListRow(
+      title: item.title,
+      subtitle: details.isEmpty ? null : details.join(' · '),
+      chip: AppStatusChip(item.state.label, _tone(item.state), dot: true),
+      chipBelow: true,
+      onTap: () => _showCard(d, item.cardId, canRegister),
+    );
+  }
+
+  Widget _breakdown(String title, List<CoverageBreakdownRow> rows) {
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final open = _expanded.contains(title);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () => setState(() {
+                if (!_expanded.add(title)) _expanded.remove(title);
+              }),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      AppIcon(
+                        open ? AppIcons.chevronCima : AppIcons.chevronBaixo,
+                        size: 20,
+                        color: AppColors.primary,
+                        strokeWidth: 2.2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (open)
+              for (final row in rows) ...[
+                const Divider(height: 1, color: AppColors.border),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        row.label,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '${row.done}/${row.total} · ${row.percentDone.toStringAsFixed(0)}% · '
+                        '${row.kmLeft.toStringAsFixed(1).replaceAll('.', ',')} km faltam',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.inkMid,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: (row.percentDone / 100).clamp(0, 1).toDouble(),
+                          minHeight: 6,
+                          color: followUpDoneColor,
+                          backgroundColor: AppColors.graySoft,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+          ],
+        ),
       ),
     );
   }
@@ -607,10 +636,9 @@ class _CoverageTabState extends _LoadingTabState<_CoverageTab, CoverageData> {
     final card = d.cardById(cardId);
     if (card == null) return;
     unawaited(
-      showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
+      showAppSheet<void>(
+        context,
+        title: 'Cartão ${card.title}',
         builder: (sheetContext) => _CoverageCardSheet(
           card: card,
           canRegister: canRegister,
@@ -642,121 +670,150 @@ class _CoverageCardSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    Widget fact(String value, String label) => SizedBox(
-      width: 150,
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
-              Text(label, style: theme.textTheme.bodySmall),
-            ],
-          ),
+    Widget fact(String value, String label, double w) => SizedBox(
+      width: w,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.circular(12),
         ),
-      ),
-    );
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Cartão ${card.title}',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
+              value,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.25,
+                color: AppColors.inkMid,
               ),
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _StateChip(
-                  card.state,
-                  label: card.state == CoverageState.done && card.forced
-                      ? 'Concluído (forçado)'
-                      : null,
-                ),
-                Text(
-                  [
-                    card.neighborhood,
-                    card.group,
-                  ].whereType<String>().join(' · '),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                fact('${card.km.toStringAsFixed(1)} km', 'extensão'),
-                fact((card.type ?? 'residencial').replaceAll('_', ' '), 'tipo'),
-                fact(
-                  card.state == CoverageState.done
-                      ? _formatDate(card.completedAt)
-                      : _formatDate(card.lastWorkAt),
-                  card.state == CoverageState.done
-                      ? 'concluído em'
-                      : 'último trabalho',
-                ),
-                fact('${card.daysWorked}', 'dia(s) trabalhado(s) no ciclo'),
-                if (card.startedAt != null)
-                  fact(
-                    _formatDate(card.startedAt),
-                    'iniciado em (sem conclusão)',
-                  ),
-                if (card.lastCompletionAt != null)
-                  fact(
-                    _formatDate(card.lastCompletionAt),
-                    'última conclusão registrada',
-                  ),
-              ],
-            ),
-            if (card.streets.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              Text(
-                'Ruas (${card.streets.length})',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4),
-              for (final street in card.streets) Text('• $street'),
-            ],
-            if (card.assignments.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              Text(
-                'Últimas designações',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4),
-              for (final item in card.assignments)
-                Text(
-                  '${item.publisher ?? 'sem publicador'} · ${_formatDate(item.assignedAt)} → '
-                  '${item.completedAt == null ? 'em aberto' : _formatDate(item.completedAt)}',
-                ),
-            ],
-            if (canRegister && card.state != CoverageState.done) ...[
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: onRegister,
-                  icon: const Icon(Icons.edit_location_alt_outlined),
-                  label: const Text('Registrar trabalho'),
-                ),
-              ),
-            ],
           ],
         ),
+      ),
+    );
+    Widget label(String t) => Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 6),
+      child: Text(
+        t.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+          color: AppColors.inkWeak,
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final w = (box.maxWidth - 8) / 2;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  AppStatusChip(
+                    card.state == CoverageState.done && card.forced
+                        ? 'Concluído (forçado)'
+                        : card.state.label,
+                    _tone(card.state),
+                    dot: true,
+                  ),
+                  Text(
+                    [
+                      card.neighborhood,
+                      card.group,
+                    ].whereType<String>().join(' · '),
+                    style: const TextStyle(color: AppColors.inkMid),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  fact(formatKm(card.km), 'extensão', w),
+                  fact(
+                    (card.type ?? 'residencial').replaceAll('_', ' '),
+                    'tipo',
+                    w,
+                  ),
+                  fact(
+                    card.state == CoverageState.done
+                        ? _formatDate(card.completedAt)
+                        : _formatDate(card.lastWorkAt),
+                    card.state == CoverageState.done
+                        ? 'concluído em'
+                        : 'último trabalho',
+                    w,
+                  ),
+                  fact(
+                    '${card.daysWorked}',
+                    card.daysWorked == 1
+                        ? 'dia trabalhado no ciclo'
+                        : 'dias trabalhados no ciclo',
+                    w,
+                  ),
+                  if (card.startedAt != null)
+                    fact(
+                      _formatDate(card.startedAt),
+                      'iniciado em (sem conclusão)',
+                      w,
+                    ),
+                  if (card.lastCompletionAt != null)
+                    fact(
+                      _formatDate(card.lastCompletionAt),
+                      'última conclusão registrada',
+                      w,
+                    ),
+                ],
+              ),
+              if (card.streets.isNotEmpty) ...[
+                label('Ruas (${card.streets.length})'),
+                for (final street in card.streets)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      street,
+                      style: const TextStyle(fontSize: 14.5, height: 1.3),
+                    ),
+                  ),
+              ],
+              if (card.assignments.isNotEmpty) ...[
+                label('Últimas designações'),
+                for (final item in card.assignments)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      '${item.publisher ?? 'sem publicador'} · ${_formatDate(item.assignedAt)} a '
+                      '${item.completedAt == null ? 'em aberto' : _formatDate(item.completedAt)}',
+                      style: const TextStyle(fontSize: 14.5, height: 1.3),
+                    ),
+                  ),
+              ],
+              if (canRegister && card.state != CoverageState.done) ...[
+                const SizedBox(height: 18),
+                AppButton.primary(
+                  label: 'Registrar trabalho',
+                  icon: AppIcons.lapis,
+                  expand: true,
+                  onPressed: onRegister,
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -819,29 +876,17 @@ class _OpenCardsTabState
   }
 
   Future<void> _complete(OpenCard card) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Concluir o cartão ${card.code}?'),
-        content: const Text(
+    final confirmed = await AppDialog.confirm(
+      context,
+      title: 'Concluir o cartão ${card.code}?',
+      message:
           'Todas as ruas serão marcadas como trabalhadas e o cartão ficará '
           'FECHADO (concluído) hoje.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Sim, concluir o cartão'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Sim, concluir o cartão',
+      cancelLabel: 'Cancelar',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     setState(() => _busyId = card.id);
-    final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(mobileAppControllerProvider.notifier).saveCardWork(
         card.id,
@@ -855,37 +900,60 @@ class _OpenCardsTabState
           ],
         },
       );
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Cartão ${card.code} concluído com todas as ruas.'),
-        ),
-      );
-      if (mounted) await reload();
+      if (mounted) {
+        showAppToast(
+          context,
+          'Cartão ${card.code} concluído com todas as ruas.',
+          tone: AppStatusTone.green,
+        );
+        await reload();
+      }
     } on Object catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(MobileApi.messageForError(e))),
-      );
+      if (mounted) {
+        showAppToast(
+          context,
+          MobileApi.messageForError(e),
+          tone: AppStatusTone.red,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
   }
 
+  Future<void> _showWeekFilter() async {
+    final picked = await showAppSheet<_WeekFilter>(
+      context,
+      title: 'Meio ou fim de semana',
+      builder: (ctx) => AppSheetGroup(
+        children: [
+          AppSheetItem(
+            label: 'Meio e fim de semana',
+            selected: _week == _WeekFilter.any,
+            onTap: () => Navigator.pop(ctx, _WeekFilter.any),
+          ),
+          AppSheetItem(
+            label: 'Meio de semana',
+            selected: _week == _WeekFilter.weekday,
+            onTap: () => Navigator.pop(ctx, _WeekFilter.weekday),
+          ),
+          AppSheetItem(
+            label: 'Fim de semana',
+            selected: _week == _WeekFilter.weekend,
+            onTap: () => Navigator.pop(ctx, _WeekFilter.weekend),
+          ),
+        ],
+      ),
+    );
+    if (picked != null) setState(() => _week = picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final cards = data;
-    if (loading && cards == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (error != null && cards == null) {
-      return _Notice(
-        icon: Icons.error_outline_rounded,
-        text: error!,
-        actionLabel: 'Tentar de novo',
-        onAction: reload,
-      );
-    }
-    if (cards == null) return const SizedBox.shrink();
+    final early = stateOrNull();
+    if (early != null) return early;
+    final cards = data!;
     final canSave =
         ref.watch(mobileAppControllerProvider).value?.canManageTerritoryCards ??
         false;
@@ -896,200 +964,162 @@ class _OpenCardsTabState
     return RefreshIndicator(
       onRefresh: reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(0, 4, 0, 32),
         children: [
-          Text(
-            'Cartões ainda não concluídos neste ano de serviço. Em andamento primeiro; '
-            'os pendentes (sem início no ano) ficam em vermelho.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search_rounded),
-              hintText: 'Buscar por código, bairro ou rua',
-              border: OutlineInputBorder(),
-              isDense: true,
+          if (error != null) AppOfflineBanner(message: error!),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: CasaSearchField(
+                    fieldKey: const ValueKey('aberto-busca'),
+                    hint: 'Buscar código, bairro ou rua',
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                CasaSquareButton(
+                  tooltip: _week == _WeekFilter.any
+                      ? 'Meio ou fim de semana'
+                      : 'Filtro de semana ativo',
+                  icon: CasaIcons.filtros,
+                  badge: _week == _WeekFilter.any ? 0 : 1,
+                  onTap: _showWeekFilter,
+                ),
+              ],
             ),
-            onChanged: (value) => setState(() => _query = value),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ChoiceChip(
-                label: Text('Em andamento ($inProgress)'),
-                selected: _filter == _OpenFilter.inProgress,
-                onSelected: (_) =>
-                    setState(() => _filter = _OpenFilter.inProgress),
+          AppFilterBar<_OpenFilter>(
+            options: [
+              AppFilterOption(
+                _OpenFilter.inProgress,
+                'Em andamento',
+                count: inProgress,
               ),
-              ChoiceChip(
-                label: Text('Pendentes (${cards.length - inProgress})'),
-                selected: _filter == _OpenFilter.pending,
-                onSelected: (_) =>
-                    setState(() => _filter = _OpenFilter.pending),
+              AppFilterOption(
+                _OpenFilter.pending,
+                'Pendentes',
+                count: cards.length - inProgress,
               ),
-              ChoiceChip(
-                label: Text('Todos (${cards.length})'),
-                selected: _filter == _OpenFilter.all,
-                onSelected: (_) => setState(() => _filter = _OpenFilter.all),
-              ),
+              AppFilterOption(_OpenFilter.all, 'Todos', count: cards.length),
             ],
+            selected: _filter,
+            onChanged: (v) => setState(() => _filter = v),
           ),
-          Wrap(
-            spacing: 8,
-            children: [
-              ChoiceChip(
-                label: const Text('Meio e fim de semana'),
-                selected: _week == _WeekFilter.any,
-                onSelected: (_) => setState(() => _week = _WeekFilter.any),
-              ),
-              ChoiceChip(
-                label: const Text('Meio de semana'),
-                selected: _week == _WeekFilter.weekday,
-                onSelected: (_) => setState(() => _week = _WeekFilter.weekday),
-              ),
-              ChoiceChip(
-                label: const Text('Fim de semana'),
-                selected: _week == _WeekFilter.weekend,
-                onSelected: (_) => setState(() => _week = _WeekFilter.weekend),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
           if (visible.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(
-                child: Text('Nenhum cartão combina com a busca e os filtros.'),
-              ),
+            const AppEmpty(
+              icon: AppIcons.busca,
+              message: 'Nenhum cartão combina com a busca e os filtros.',
             ),
-          for (final card in visible) _card(card, canSave),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Column(
+              children: [for (final card in visible) _card(card, canSave)],
+            ),
+          ),
         ],
       ),
     );
   }
 
   Widget _card(OpenCard card, bool canSave) {
-    final theme = Theme.of(context);
-    final color = followUpStateColor(card.state);
     final details = <String>[
       card.weekend ? 'Fim de semana' : 'Meio de semana',
-      '${card.km.toStringAsFixed(1)} km',
+      formatKm(card.km),
       if (card.startedAt != null) 'iniciado em ${_formatDate(card.startedAt)}',
-      '${card.daysWorked} dia(s) trabalhado(s)',
+      '${card.daysWorked} ${card.daysWorked == 1 ? 'dia trabalhado' : 'dias trabalhados'}',
       if (card.lastWorkAt != null || card.lastCompletionAt != null)
         'última atividade ${_formatDate(card.lastWorkAt ?? card.lastCompletionAt)}',
     ];
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: color.withValues(alpha: .6), width: 1.2),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Text(
                     card.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      height: 1.25,
                     ),
                   ),
                 ),
-                _StateChip(
-                  card.state,
-                  label: card.state == CoverageState.inProgress
-                      ? 'em andamento'
-                      : 'pendente',
+                const SizedBox(width: 8),
+                AppStatusChip(
+                  card.state == CoverageState.inProgress
+                      ? 'Em andamento'
+                      : 'Pendente',
+                  _tone(card.state),
+                  dot: true,
                 ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
               details.join(' · '),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              style: const TextStyle(
+                fontSize: 13.5,
+                height: 1.3,
+                color: AppColors.inkMid,
               ),
             ),
-            const Divider(height: 20),
+            const SizedBox(height: 12),
             Text(
-              '${card.workedStreets.length} de ${card.streets.length} rua(s) trabalhada(s)',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w700,
+              '${card.workedStreets.length} de ${card.streets.length} ${card.streets.length == 1 ? 'rua trabalhada' : 'ruas trabalhadas'}',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: card.progress,
+                minHeight: 7,
+                color: followUpDoneColor,
+                backgroundColor: AppColors.graySoft,
               ),
             ),
-            const SizedBox(height: 4),
-            LinearProgressIndicator(
-              value: card.progress,
-              minHeight: 7,
-              color: followUpDoneColor,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Wrap(
-              spacing: 4,
-              runSpacing: 4,
+              spacing: 6,
+              runSpacing: 6,
               children: [
                 for (final street in card.streets)
-                  Chip(
-                    label: Text(street, style: const TextStyle(fontSize: 12)),
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: card.workedStreets.contains(street)
-                        ? const Color(0xFFE7F4EA)
-                        : null,
-                    side: BorderSide(
-                      color: card.workedStreets.contains(street)
-                          ? const Color(0xFF9CCAA4)
-                          : theme.dividerColor,
-                    ),
+                  AppStatusChip(
+                    street,
+                    card.workedStreets.contains(street)
+                        ? AppStatusTone.green
+                        : AppStatusTone.gray,
+                    outlined: true,
                   ),
               ],
             ),
             if (canSave && card.streets.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _busyId == card.id
-                          ? null
-                          : () => _register(card, canSave),
-                      icon: const Icon(
-                        Icons.edit_location_alt_outlined,
-                        size: 18,
-                      ),
-                      label: const Text('Registrar trabalho'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _busyId == card.id
-                          ? null
-                          : () => _complete(card),
-                      icon: _busyId == card.id
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(
-                              Icons.check_circle_outline_rounded,
-                              size: 18,
-                            ),
-                      label: const Text('Concluir'),
-                    ),
-                  ),
-                ],
+              const SizedBox(height: 14),
+              AppButton.primary(
+                label: 'Registrar trabalho',
+                icon: AppIcons.lapis,
+                expand: true,
+                onPressed: _busyId == card.id
+                    ? null
+                    : () => _register(card, canSave),
+              ),
+              const SizedBox(height: 8),
+              AppButton.secondary(
+                label: 'Concluir cartão',
+                icon: AppIcons.check,
+                expand: true,
+                loading: _busyId == card.id,
+                onPressed: _busyId == card.id ? null : () => _complete(card),
               ),
             ],
           ],
@@ -1121,19 +1151,9 @@ class _S13TabState extends _LoadingTabState<_S13Tab, S13Sheet> {
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final sheet = data;
-    if (loading && sheet == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (error != null && sheet == null) {
-      return _Notice(
-        icon: Icons.error_outline_rounded,
-        text: error!,
-        actionLabel: 'Tentar de novo',
-        onAction: reload,
-      );
-    }
-    if (sheet == null) return const SizedBox.shrink();
+    final early = stateOrNull();
+    if (early != null) return early;
+    final sheet = data!;
     final q = _query.trim().toLowerCase();
     final rows = sheet.rows
         .where(
@@ -1144,108 +1164,101 @@ class _S13TabState extends _LoadingTabState<_S13Tab, S13Sheet> {
         )
         .toList(growable: false);
     final years = sheet.years.isEmpty ? <int>[_year] : sheet.years;
-    final theme = Theme.of(context);
     return RefreshIndicator(
       onRefresh: reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
-          Row(
-            children: [
-              const Text(
-                'Ano de serviço',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(width: 12),
-              DropdownButton<int>(
-                value: years.contains(_year) ? _year : years.first,
-                items: [
-                  for (final y in years)
-                    DropdownMenuItem(value: y, child: Text('$y')),
-                ],
-                onChanged: (value) {
-                  if (value == null || value == _year) return;
-                  setState(() => _year = value);
-                  unawaited(reload());
-                },
-              ),
-            ],
-          ),
-          Text(
-            'Registro de designação de território (S-13-T): uma linha por cartão de rua. '
-            'A última data concluída é a última conclusão de anos anteriores.',
-            style: theme.textTheme.bodySmall,
+          if (error != null) AppOfflineBanner(message: error!),
+          CasaSearchField(
+            fieldKey: const ValueKey('s13-busca'),
+            hint: 'Buscar número ou bairro',
+            onChanged: (v) => setState(() => _query = v),
           ),
           const SizedBox(height: 8),
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search_rounded),
-              hintText: 'Buscar por número ou bairro',
-              border: OutlineInputBorder(),
-              isDense: true,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _YearButton(
+              year: years.contains(_year) ? _year : years.first,
+              years: years,
+              onPick: (y) {
+                setState(() => _year = y);
+                unawaited(reload());
+              },
             ),
-            onChanged: (value) => setState(() => _query = value),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           for (final row in rows)
-            Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: AppCard(
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           row.number,
-                          style: theme.textTheme.titleSmall?.copyWith(
+                          style: const TextStyle(
+                            fontSize: 16,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             row.place,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              height: 1.3,
+                              color: AppColors.inkMid,
                             ),
                           ),
                         ),
-                        if (row.lastCompletion != null)
-                          Text(
-                            'última: ${_formatDate(row.lastCompletion)}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
                       ],
                     ),
-                    if (row.assignments.isEmpty)
+                    if (row.lastCompletion != null)
                       Padding(
-                        padding: const EdgeInsets.only(top: 6),
+                        padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          row.continuation ? '' : 'Sem designação neste ano.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                          'Última conclusão: ${_formatDate(row.lastCompletion)}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.inkWeak,
                           ),
                         ),
-                      )
-                    else
-                      const Divider(height: 16),
-                    for (var i = 0; i < row.assignments.length; i++) ...[
-                      if (i > 0) const Divider(height: 12),
+                      ),
+                    if (row.assignments.isEmpty && !row.continuation)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Sem designação neste ano.',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: AppColors.inkMid,
+                          ),
+                        ),
+                      ),
+                    for (final a in row.assignments) ...[
+                      const Divider(height: 18, color: AppColors.border),
                       Text(
-                        (row.assignments[i].publisher ?? '---').toUpperCase(),
-                        style: theme.textTheme.labelLarge,
+                        (a.publisher ?? '---').toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       Text(
-                        '${_formatDate(row.assignments[i].assignedAt)} → '
-                        '${row.assignments[i].completedAt == null ? 'em aberto' : _formatDate(row.assignments[i].completedAt)}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                        '${_formatDate(a.assignedAt)} a '
+                        '${a.completedAt == null ? 'em aberto' : _formatDate(a.completedAt)}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.inkMid,
                         ),
                       ),
                     ],
@@ -1254,9 +1267,9 @@ class _S13TabState extends _LoadingTabState<_S13Tab, S13Sheet> {
               ),
             ),
           if (rows.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('Nenhum território encontrado.')),
+            const AppEmpty(
+              icon: AppIcons.busca,
+              message: 'Nenhum território encontrado.',
             ),
         ],
       ),
@@ -1282,6 +1295,12 @@ class _AvailabilityTabState
   String? _period;
   List<LeaderAvailability> _leaders = const [];
   String? _message;
+
+  static const _periodLabels = {
+    'manha': 'Manhã',
+    'tarde': 'Tarde',
+    'noite': 'Noite',
+  };
 
   @override
   Future<LeadersAvailabilityData> fetch() async {
@@ -1324,22 +1343,60 @@ class _AvailabilityTabState
     });
   }
 
+  Future<void> _pickDay(LeadersAvailabilityData info) async {
+    final picked = await showAppSheet<int>(
+      context,
+      title: 'Qual dia?',
+      builder: (ctx) => AppSheetGroup(
+        children: [
+          AppSheetItem(
+            label: 'Qualquer dia',
+            selected: _day == null,
+            onTap: () => Navigator.pop(ctx, -1),
+          ),
+          for (var i = 0; i < info.weekdays.length; i++)
+            AppSheetItem(
+              label: info.weekdays[i],
+              selected: _day == i,
+              onTap: () => Navigator.pop(ctx, i),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) setState(() => _day = picked == -1 ? null : picked);
+  }
+
+  Future<void> _pickPeriod(LeadersAvailabilityData info) async {
+    final picked = await showAppSheet<String>(
+      context,
+      title: 'Qual período?',
+      builder: (ctx) => AppSheetGroup(
+        children: [
+          AppSheetItem(
+            label: 'Qualquer período',
+            selected: _period == null,
+            onTap: () => Navigator.pop(ctx, ''),
+          ),
+          for (final p in info.periods)
+            AppSheetItem(
+              label: _periodLabels[p] ?? p,
+              selected: _period == p,
+              onTap: () => Navigator.pop(ctx, p),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) {
+      setState(() => _period = picked.isEmpty ? null : picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final info = data;
-    if (loading && info == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (error != null && info == null) {
-      return _Notice(
-        icon: Icons.error_outline_rounded,
-        text: error!,
-        actionLabel: 'Tentar de novo',
-        onAction: reload,
-      );
-    }
-    if (info == null) return const SizedBox.shrink();
+    final early = stateOrNull();
+    if (early != null) return early;
+    final info = data!;
     final canEdit =
         ref.watch(mobileAppControllerProvider).value?.canManageTerritoryCards ??
         false;
@@ -1350,212 +1407,225 @@ class _AvailabilityTabState
               (q.isEmpty || l.name.toLowerCase().contains(q)) && _available(l),
         )
         .toList(growable: false);
-    final theme = Theme.of(context);
-    const periodLabels = {'manha': 'Manhã', 'tarde': 'Tarde', 'noite': 'Noite'};
     return RefreshIndicator(
       onRefresh: reload,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
-          Text(
-            'M manhã · T tarde · N noite. Sem marca: ainda não informou.',
-            style: theme.textTheme.bodySmall,
+          if (error != null) AppOfflineBanner(message: error!),
+          CasaSearchField(
+            fieldKey: const ValueKey('dirigentes-busca'),
+            hint: 'Buscar dirigente',
+            onChanged: (v) => setState(() => _query = v),
           ),
-          if (!info.enabled)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(12),
-                child: Text(
-                  'A disponibilidade ainda não está habilitada no servidor.',
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton.secondary(
+                  key: const ValueKey('dirigentes-dia'),
+                  label: _day == null ? 'Qualquer dia' : info.weekdays[_day!],
+                  icon: AppIcons.calendario,
+                  onPressed: () => _pickDay(info),
                 ),
               ),
-            ),
-          const SizedBox(height: 8),
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search_rounded),
-              hintText: 'Buscar dirigente',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            onChanged: (value) => setState(() => _query = value),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              DropdownButton<int?>(
-                value: _day,
-                hint: const Text('Qualquer dia'),
-                items: [
-                  const DropdownMenuItem<int?>(child: Text('Qualquer dia')),
-                  for (var i = 0; i < info.weekdays.length; i++)
-                    DropdownMenuItem<int?>(
-                      value: i,
-                      child: Text(info.weekdays[i]),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _day = value),
+              const SizedBox(width: 8),
+              Expanded(
+                child: AppButton.secondary(
+                  key: const ValueKey('dirigentes-periodo'),
+                  label: _period == null
+                      ? 'Qualquer período'
+                      : (_periodLabels[_period] ?? _period!),
+                  onPressed: () => _pickPeriod(info),
+                ),
               ),
-              DropdownButton<String?>(
-                value: _period,
-                hint: const Text('Qualquer período'),
-                items: [
-                  const DropdownMenuItem<String?>(
-                    child: Text('Qualquer período'),
-                  ),
-                  for (final p in info.periods)
-                    DropdownMenuItem<String?>(
-                      value: p,
-                      child: Text(periodLabels[p] ?? p),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _period = value),
-              ),
-              if (_day != null || _period != null)
-                Text('${visible.length} de ${_leaders.length} disponíveis'),
             ],
           ),
+          if (_day != null || _period != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 2),
+              child: Text(
+                '${visible.length} de ${_leaders.length} disponíveis',
+                style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(2, 10, 2, 4),
+            child: Text(
+              'M manhã · T tarde · N noite. Sem marca: ainda não informou.',
+              style: TextStyle(fontSize: 13, color: AppColors.inkMid),
+            ),
+          ),
+          if (!info.enabled)
+            Container(
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.amberSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'A disponibilidade ainda não está habilitada no servidor.',
+                style: TextStyle(color: AppColors.amber),
+              ),
+            ),
           if (_message != null)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text(_message!, style: theme.textTheme.bodySmall),
+              padding: const EdgeInsets.only(top: 6, left: 2),
+              child: Text(
+                _message!,
+                style: const TextStyle(fontSize: 13, color: AppColors.inkMid),
+              ),
             ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
           for (final leader in visible)
-            Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: AppCard(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      leader.name,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (leader.slots.isEmpty)
-                      Text(
-                        'não informou',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    const Divider(height: 16),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
                       child: Row(
                         children: [
-                          for (var day = 0; day < info.weekdays.length; day++)
-                            _dayColumn(
-                              info,
-                              leader,
-                              day,
-                              canEdit && info.enabled,
+                          Expanded(
+                            child: Text(
+                              leader.name,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (leader.slots.isEmpty)
+                            const AppStatusChip(
+                              'Não informou',
+                              AppStatusTone.gray,
                             ),
                         ],
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    _matrix(info, leader, canEdit && info.enabled),
                   ],
                 ),
               ),
             ),
           if (visible.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('Nenhum dirigente encontrado.')),
+            const AppEmpty(
+              icon: AppIcons.busca,
+              message: 'Nenhum dirigente encontrado.',
             ),
         ],
       ),
     );
   }
 
-  Widget _dayColumn(
+  /// Dias nas colunas e períodos nas linhas: cabe na tela sem rolar de lado.
+  Widget _matrix(
     LeadersAvailabilityData info,
     LeaderAvailability leader,
-    int day,
     bool editable,
-  ) {
-    final color = followUpWeekdayColors[day % followUpWeekdayColors.length];
-    final name = info.weekdays[day];
-    return Container(
-      margin: const EdgeInsets.only(right: 6),
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: .08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: .3)),
-      ),
-      child: Column(
+  ) => Column(
+    children: [
+      Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              name.substring(0, 3).toUpperCase(),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
+          const SizedBox(width: 22),
+          for (var day = 0; day < info.weekdays.length; day++)
+            Expanded(
+              child: Center(
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 2,
+                    horizontal: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color:
+                        followUpWeekdayColors[day %
+                            followUpWeekdayColors.length],
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    info.weekdays[day].substring(0, 3).toUpperCase(),
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              for (final period in info.periods)
-                _slotButton(
-                  leader,
-                  '$day:$period',
-                  period.substring(0, 1).toUpperCase(),
-                  color,
-                  editable,
-                ),
-            ],
-          ),
         ],
       ),
-    );
-  }
+      for (final period in info.periods)
+        Row(
+          children: [
+            SizedBox(
+              width: 22,
+              child: Text(
+                period.substring(0, 1).toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.inkMid,
+                ),
+              ),
+            ),
+            for (var day = 0; day < info.weekdays.length; day++)
+              Expanded(
+                child: _slotButton(
+                  leader,
+                  '$day:$period',
+                  followUpWeekdayColors[day % followUpWeekdayColors.length],
+                  editable,
+                  '${info.weekdays[day]}, ${_periodLabels[period] ?? period}',
+                ),
+              ),
+          ],
+        ),
+    ],
+  );
 
   Widget _slotButton(
     LeaderAvailability leader,
     String slot,
-    String label,
     Color color,
     bool editable,
+    String semantic,
   ) {
     final on = leader.slots.contains(slot);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Material(
-        color: on ? color : Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: color.withValues(alpha: .5)),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: editable ? () => unawaited(_toggle(leader, slot)) : null,
-          child: SizedBox(
-            width: 34,
-            height: 34,
-            child: Center(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: on ? Colors.white : color,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12,
-                ),
+    return Semantics(
+      button: editable,
+      selected: on,
+      label: semantic,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: editable ? () => unawaited(_toggle(leader, slot)) : null,
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: on ? color : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: color.withValues(alpha: .5)),
               ),
+              child: on
+                  ? const AppIcon(
+                      AppIcons.check,
+                      size: 16,
+                      color: Colors.white,
+                      strokeWidth: 2.6,
+                    )
+                  : null,
             ),
           ),
         ),

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/mobile_api.dart';
 import '../models/my_cart_day.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
+import '../ui/ui.dart';
 
 /// Para que serve a identificação por telefone.
 enum MyCartIdentifyMode {
@@ -115,18 +115,14 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
   @override
   Widget build(BuildContext context) {
     final choices = _choices;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isAccess ? 'Sou do carrinho' : 'Participo do carrinho'),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: choices == null ? _form(context) : _choose(context, choices),
-            ),
+    return AppPage(
+      title: _isAccess ? 'Sou do carrinho' : 'Participo do carrinho',
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: choices == null ? _form(context) : _choose(context, choices),
           ),
         ),
       ),
@@ -134,7 +130,6 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
   }
 
   Widget _form(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -144,13 +139,14 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              borderRadius: BorderRadius.circular(18),
+              color: AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(
-              Icons.shopping_cart_outlined,
+            alignment: Alignment.center,
+            child: const AppIcon(
+              AppIcons.carrinho,
               size: 28,
-              color: colors.primary,
+              color: AppColors.primary,
             ),
           ),
         ),
@@ -159,14 +155,12 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
           _isAccess
               ? 'Veja seu turno e registre entregas.'
               : 'Ligue sua conta à escala do carrinho.',
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 4),
         const Text(
           'Use o telefone e o nome que estão na escala.',
-          style: TextStyle(color: AppColors.muted),
+          style: TextStyle(color: AppColors.inkWeak),
         ),
         const SizedBox(height: 22),
         TextField(
@@ -179,7 +173,10 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
           decoration: InputDecoration(
             labelText: 'Telefone',
             hintText: '(21) 90000-0000',
-            prefixIcon: const Icon(Icons.phone_outlined),
+            prefixIcon: const Padding(
+              padding: EdgeInsets.all(12),
+              child: AppIcon(AppIcons.telefone, size: 20),
+            ),
             errorText: _fieldErrors['phone'],
           ),
         ),
@@ -194,7 +191,10 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
           onSubmitted: (_) => _busy ? null : _submit(),
           decoration: InputDecoration(
             labelText: 'Nome',
-            prefixIcon: const Icon(Icons.person_outline),
+            prefixIcon: const Padding(
+              padding: EdgeInsets.all(12),
+              child: AppIcon(AppIcons.pessoa, size: 20),
+            ),
             errorText: _fieldErrors['name'],
           ),
         ),
@@ -203,18 +203,11 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
           _ErrorCard(message: _error!),
         ],
         const SizedBox(height: 22),
-        FilledButton(
-          onPressed: _busy ? null : () => _submit(),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
-          child: _busy
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Text('Continuar'),
+        AppButton.primary(
+          expand: true,
+          loading: _busy,
+          onPressed: () => _submit(),
+          label: 'Continuar',
         ),
       ],
     );
@@ -224,56 +217,35 @@ class _MyCartIdentifyScreenState extends ConsumerState<MyCartIdentifyScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        const Text(
           'Escolha a congregação',
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 4),
         const Text(
           'Este telefone está em mais de uma escala.',
-          style: TextStyle(color: AppColors.muted),
+          style: TextStyle(color: AppColors.inkWeak),
         ),
         const SizedBox(height: 14),
         if (_error != null) ...[
           _ErrorCard(message: _error!),
           const SizedBox(height: 12),
         ],
-        for (final congregation in choices)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Material(
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: const BorderSide(color: AppColors.border),
+        AppListCard(
+          children: [
+            for (final congregation in choices)
+              AppListRow(
+                icon: AppIcons.pessoas,
+                title: congregation.name,
+                enabled: !_busy,
+                onTap: () => _submit(congregationId: congregation.id),
               ),
-              child: ListTile(
-                minVerticalPadding: 14,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                leading: const Icon(Icons.apartment_outlined),
-                title: Text(
-                  congregation.name,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                trailing: _busy
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.chevron_right_rounded),
-                onTap: _busy
-                    ? null
-                    : () => _submit(congregationId: congregation.id),
-              ),
-            ),
-          ),
-        TextButton(
+          ],
+        ),
+        const SizedBox(height: 10),
+        AppButton.quiet(
           onPressed: _busy ? null : () => setState(() => _choices = null),
-          child: const Text('Voltar'),
+          label: 'Voltar',
         ),
       ],
     );
@@ -286,25 +258,26 @@ class _ErrorCard extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colors.errorContainer,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.error.withValues(alpha: 0.16)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.info_outline, color: colors.error, size: 20),
-          const SizedBox(width: 10),
-          Expanded(child: Text(message)),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: AppColors.dangerSoft,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const AppIcon(AppIcons.alerta, size: 20, color: AppColors.danger),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            message,
+            style: const TextStyle(color: AppColors.ink, height: 1.35),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Só os dígitos do telefone digitado.

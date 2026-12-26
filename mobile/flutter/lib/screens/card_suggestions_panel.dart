@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/mobile_models.dart';
+import '../ui/ui.dart';
 
 const _weekdayNames = [
   'domingo',
@@ -74,68 +75,51 @@ class _CardSuggestionsPanelState extends State<CardSuggestionsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
-
     return Column(
       key: ValueKey('card-suggestions-$_requestId'),
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Cartões sugeridos',
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.secondary,
-          ),
-        ),
-        const Divider(height: 16),
         FutureBuilder<CardSuggestions>(
           future: _future,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
               return const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Center(child: CircularProgressIndicator()),
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: AppSkeleton.cards(count: 2),
               );
             }
             if (snapshot.hasError || !snapshot.hasData) {
-              return Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Não foi possível carregar as sugestões.',
-                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: _reload,
-                    child: const Text('Tentar novamente'),
-                  ),
-                ],
+              return AppErrorState(
+                message: 'Não foi possível carregar as sugestões.',
+                onRetry: _reload,
               );
             }
             final data = snapshot.data!;
             final regions = data.regionsForWeekday(widget.weekday);
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (regions.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.place_outlined,
+                        const AppIcon(
+                          AppIcons.pino,
                           size: 18,
-                          color: theme.colorScheme.primary,
+                          color: AppColors.primary,
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Região do dirigente: ${regions.join(', ')} '
                             '(${_weekdayNames[widget.weekday % 7]})',
-                            style: theme.textTheme.bodySmall?.copyWith(
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              height: 1.3,
                               fontWeight: FontWeight.w600,
+                              color: AppColors.inkMid,
                             ),
                           ),
                         ),
@@ -143,13 +127,20 @@ class _CardSuggestionsPanelState extends State<CardSuggestionsPanel> {
                     ),
                   ),
                 if (data.suggestions.isEmpty)
-                  Text(
-                    'Nenhum cartão para sugerir no momento.',
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                  const AppEmpty(
+                    icon: AppIcons.cartas,
+                    message: 'Nenhum cartão para sugerir no momento.',
+                    compact: true,
                   )
                 else
-                  ...data.suggestions.map(
-                    (suggestion) => _SuggestionTile(suggestion: suggestion),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: AppListCard(
+                      children: [
+                        for (final suggestion in data.suggestions)
+                          _SuggestionTile(suggestion: suggestion),
+                      ],
+                    ),
                   ),
               ],
             );
@@ -167,48 +158,45 @@ class _SuggestionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
+    final apoio = [
+      if (suggestion.group != null) suggestion.group!,
+      suggestion.idleLabel,
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  suggestion.label,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (suggestion.nearRegion != null)
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  avatar: const Icon(Icons.near_me_outlined, size: 16),
-                  label: Text('Perto: ${suggestion.nearRegion}'),
-                ),
-            ],
+          Text(
+            suggestion.label,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
           ),
           const SizedBox(height: 2),
           Text(
-            [
-              if (suggestion.group != null) suggestion.group!,
-              suggestion.idleLabel,
-            ].join(' · '),
-            style: theme.textTheme.bodySmall?.copyWith(color: muted),
+            apoio,
+            style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
           ),
+          if (suggestion.nearRegion != null) ...[
+            const SizedBox(height: 6),
+            AppStatusChip(
+              'Perto: ${suggestion.nearRegion}',
+              AppStatusTone.blue,
+            ),
+          ],
           if (suggestion.reason.isNotEmpty) ...[
-            const Divider(height: 16),
-            Text(suggestion.reason, style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 6),
+            Text(
+              suggestion.reason,
+              style: const TextStyle(
+                fontSize: 13.5,
+                height: 1.35,
+                color: AppColors.inkWeak,
+              ),
+            ),
           ],
         ],
       ),
@@ -222,23 +210,12 @@ Future<void> showCardSuggestionsSheet(
   required Future<CardSuggestions> Function() loader,
   required Object requestKey,
   required int weekday,
-}) => showModalBottomSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  showDragHandle: true,
-  builder: (sheetContext) => SafeArea(
-    child: FractionallySizedBox(
-      heightFactor: .85,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-        children: [
-          CardSuggestionsPanel(
-            loader: loader,
-            requestKey: requestKey,
-            weekday: weekday,
-          ),
-        ],
-      ),
-    ),
+}) => showAppSheet<void>(
+  context,
+  title: 'Cartões sugeridos',
+  builder: (sheetContext) => CardSuggestionsPanel(
+    loader: loader,
+    requestKey: requestKey,
+    weekday: weekday,
   ),
 );

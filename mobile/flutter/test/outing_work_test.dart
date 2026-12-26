@@ -2,7 +2,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:cartas/features/street_work/work_models.dart';
+import 'package:cartas/location/ui/map_placeholder.dart';
+import 'package:cartas/screens/outing_work_screen.dart';
+import 'package:cartas/ui/ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
+
+import 'support/feature_harness.dart';
 
 import 'package:cartas/data/mobile_api.dart';
 import 'package:cartas/models/mobile_models.dart';
@@ -60,6 +68,7 @@ Map<String, dynamic> _payload() => {
 };
 
 void main() {
+  segmentTests();
   test('candidates JSON is parsed with streets, lines and record', () {
     final data = OutingWorkData.fromJson(_payload());
 
@@ -198,12 +207,12 @@ void main() {
   test('congregation shows circuit and city when the server sends them', () {
     final congregation = Congregation.fromJson({
       'id': 1,
-      'name': 'Central — Petrópolis',
+      'name': 'Central — Vila Nova',
       'slug': 'central',
       'circuit': 'RJ-14',
-      'city': 'Petrópolis',
+      'city': 'Campo Verde',
     });
-    expect(congregation.subtitle, 'RJ-14 · Petrópolis');
+    expect(congregation.subtitle, 'RJ-14 · Campo Verde');
 
     final old = Congregation.fromJson({'id': 2, 'name': 'X', 'slug': 'x'});
     expect(old.subtitle, isEmpty);
@@ -253,6 +262,189 @@ void main() {
     expect(requests.last.method, 'POST');
     expect(requests.last.headers['X-Congregation-ID'], '17');
     expect(requests.last.headers['Authorization'], 'Bearer tk');
+  });
+}
+
+Map<String, dynamic> _withSegments() {
+  final payload = _payload();
+  final first = (payload['candidates'] as List).first as Map<String, dynamic>;
+  (first['streets'] as List).first
+    ..['partial'] = true
+    ..['segments'] = [
+      {
+        'lines': [
+          [
+            [-22.4, -43.1],
+            [-22.405, -43.105],
+          ],
+        ],
+        'meters': 150,
+        'a': [-22.4, -43.1],
+        'b': [-22.405, -43.105],
+        'date': '01/11',
+        'here': false,
+      },
+    ];
+  return payload;
+}
+
+void segmentTests() {
+  group('trechos e observação', () {
+    test('lê segments da rua e do registro, por rua', () {
+      final payload = _withSegments();
+      final second =
+          (payload['candidates'] as List).last as Map<String, dynamic>;
+      (second['record'] as Map<String, dynamic>)['segments'] = [
+        {
+          'street': 'Rua C',
+          'lines': <Object>[],
+          'meters': 90,
+          'a': [-22.4, -43.1],
+          'b': [-22.41, -43.11],
+          'date': '01/11',
+          'here': true,
+        },
+      ];
+      final data = OutingWorkData.fromJson(payload);
+      final street = data.candidates.first.streets.first;
+      expect(street.partial, isTrue);
+      expect(street.segments.single.meters, 150);
+      expect(street.segments.single.here, isFalse);
+      expect(
+        data.candidates.last.record!.segments[streetKey('Rua C')],
+        hasLength(1),
+      );
+    });
+
+    test('trecho entra em segments e a rua deixa de ser inteira', () {
+      final data = OutingWorkData.fromJson(_payload());
+      final selection = OutingWorkSelection(data.candidates);
+      final card = data.candidates.first;
+      selection.toggleStreet(card, card.streets.first);
+      selection.addSegment(
+        card,
+        card.streets.first,
+        const WorkSegment(
+          a: LatLng(-22.4, -43.1),
+          b: LatLng(-22.401, -43.101),
+          meters: 140,
+        ),
+      );
+      expect(selection.isSelected(card, card.streets.first), isFalse);
+      expect(selection.coverage(card), OutingWorkCoverage.partial);
+      expect(selection.willComplete(card), isFalse);
+      selection.setNote(card, 'Bloco B ficou para depois');
+      final item =
+          (selection.payload(defaultDate: '2026-11-07')['items'] as List).single
+              as Map;
+      expect(item['streets'], isEmpty);
+      expect(item['note'], 'Bloco B ficou para depois');
+      expect(item['segments'], [
+        {
+          'street': 'Rua A',
+          'a': [-22.4, -43.1],
+          'b': [-22.401, -43.101],
+        },
+      ]);
+    });
+
+    test('remover o único trecho de um registro limpa os segments', () {
+      final payload = _payload();
+      final first =
+          (payload['candidates'] as List).first as Map<String, dynamic>;
+      first['record'] = {
+        'id': 3,
+        'date': '2026-11-07',
+        'note': null,
+        'streets': ['Rua B'],
+        'completed': false,
+        'segments': [
+          {
+            'street': 'Rua A',
+            'lines': <Object>[],
+            'meters': 90,
+            'a': [-22.4, -43.1],
+            'b': [-22.401, -43.101],
+            'here': true,
+          },
+        ],
+      };
+      final data = OutingWorkData.fromJson(payload);
+      final selection = OutingWorkSelection(data.candidates);
+      final card = data.candidates.first;
+      expect(selection.hasChanges, isFalse);
+      selection.removeSegment(card, card.streets.first, 0);
+      expect(selection.hasChanges, isTrue);
+      final item =
+          (selection.payload(defaultDate: '2026-11-07')['items'] as List).single
+              as Map;
+      expect(item['segments'], isEmpty);
+      expect(item['streets'], ['Rua B']);
+    });
+
+    testWidgets(
+      'tela: marcar rua, ver "Vai concluir", salvar com confirmação',
+      (tester) async {
+        appMapPlaceholder = true;
+        Map<String, Object?>? sent;
+        await tester.binding.setSurfaceSize(const Size(390, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          featureApp(
+            FakeServer((r) => (200, <String, Object?>{})),
+            OutingWorkScreen(
+              outingId: 7,
+              month: '2026-11',
+              canSave: true,
+              loader: (ref) async => OutingWorkData.fromJson(_withSegments()),
+              saver: (ref, payload) async {
+                sent = payload;
+                return const OutingWorkResult(completedCardIds: [1]);
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Onde foi trabalhado?'), findsOneWidget);
+        expect(find.text('Trecho ~150 m · 01/11'), findsOneWidget);
+        final saveBefore = tester.widget<AppButton>(
+          find.byKey(const ValueKey('trabalho-salvar')),
+        );
+        expect(saveBefore.onPressed, isNull);
+
+        await tester.tap(find.byKey(const ValueKey('trabalho-todas-1')));
+        await tester.pump();
+        expect(find.text('Vai concluir'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('trabalho-salvar')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('serão CONCLUÍDOS'), findsOneWidget);
+        await tester.tap(find.text('Salvar').last);
+        await tester.pumpAndSettle();
+        final items = sent!['items']! as List;
+        expect((items.single as Map)['streets'], ['Rua A', 'Rua B']);
+      },
+    );
+
+    testWidgets('saída informativa dispensa o registro', (tester) async {
+      await tester.pumpWidget(
+        featureApp(
+          FakeServer((r) => (200, <String, Object?>{})),
+          OutingWorkScreen(
+            outingId: 8,
+            month: '2026-11',
+            canSave: true,
+            loader: (ref) async => OutingWorkData.fromJson({
+              'outing': {'id': 8, 'date': '2026-11-07'},
+              'no_record_needed': true,
+              'candidates': <Object>[],
+            }),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('informativa ou online'), findsOneWidget);
+      expect(find.byKey(const ValueKey('trabalho-salvar')), findsNothing);
+    });
   });
 }
 

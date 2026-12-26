@@ -14,9 +14,11 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var pendingMapFileResult: MethodChannel.Result? = null
+    private val photoAndQrChannel = PhotoAndQrChannel(this)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        photoAndQrChannel.register(flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -104,6 +106,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Android, retained for the document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (photoAndQrChannel.onActivityResult(requestCode, resultCode, data)) return
         if (requestCode != MAP_FILE_REQUEST_CODE) return
 
         val result = pendingMapFileResult ?: return

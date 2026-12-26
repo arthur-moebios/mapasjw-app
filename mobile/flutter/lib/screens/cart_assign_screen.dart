@@ -7,7 +7,7 @@ import '../data/mobile_api.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
+import '../ui/ui.dart';
 import 'native_state_message.dart';
 
 /// Lembretes já enviados nesta sessão do app, por signup_id.
@@ -63,18 +63,11 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
   String? _selected;
   Object? _error;
   bool _loadingDay = false;
-  final _strip = ScrollController();
 
   @override
   void initState() {
     super.initState();
     _loadDays();
-  }
-
-  @override
-  void dispose() {
-    _strip.dispose();
-    super.dispose();
   }
 
   MobileAppController get _controller =>
@@ -93,17 +86,7 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
         _days = days;
         _selected = pick;
       });
-      if (pick != null) {
-        final index = days.indexWhere((d) => d.date == pick);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_strip.hasClients) {
-            _strip.jumpTo(
-              (index * 72.0).clamp(0, _strip.position.maxScrollExtent),
-            );
-          }
-        });
-        await _loadDay(pick);
-      }
+      if (pick != null) await _loadDay(pick);
     } catch (error) {
       if (mounted) setState(() => _error = error);
     }
@@ -153,18 +136,12 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
     }
     final message = [?result.message, ?result.warning].join('\n');
     if (message.isNotEmpty && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      showAppToast(context, message, tone: AppStatusTone.green);
     }
   }
 
   void _toast(String text, {bool error = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(text),
-        backgroundColor: error ? AppColors.danger : null,
-      ),
-    );
+    showAppToast(context, text, tone: error ? AppStatusTone.red : null);
   }
 
   /// Ordem do calendário; sem ela, a ordem de aparição no dia.
@@ -203,60 +180,53 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
   }
 
   Future<void> _openSeat(AssignShift shift, AssignSeat seat) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '${seat.name} · ${shift.start}–${shift.end} · ${shift.spot}',
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 12),
-              if (seat.partner != null)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.graySoft,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text('Dupla com ${seat.partner}'),
+    final action = await showAppSheet<String>(
+      context,
+      title: '${seat.name} · ${shift.start}–${shift.end} · ${shift.spot}',
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (seat.partner != null)
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.graySoft,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              if (seat.reminder != null) ...[
-                const SizedBox(height: 8),
-                _ReminderButton(
+                child: Text('Dupla com ${seat.partner}'),
+              ),
+            if (seat.reminder != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _ReminderButton(
                   seat: seat,
                   onFail: () =>
                       _toast('Não foi possível abrir o WhatsApp.', error: true),
                 ),
-              ],
-              if (!shift.past) ...[
-                if (seat.partner == null &&
-                    shift.openSlots > 0 &&
-                    seat.petitionId != null) ...[
-                  OutlinedButton.icon(
-                    onPressed: () => Navigator.pop(context, 'companion'),
-                    icon: const Icon(Icons.person_add_alt_1_outlined),
-                    label: const Text('Adicionar acompanhante'),
+              ),
+            if (!shift.past) ...[
+              if (seat.partner == null &&
+                  shift.openSlots > 0 &&
+                  seat.petitionId != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: AppButton.secondary(
+                    label: 'Adicionar acompanhante',
+                    icon: AppIcons.pessoas,
+                    onPressed: () => Navigator.pop(ctx, 'companion'),
                   ),
-                ],
-                const SizedBox(height: 4),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.danger,
-                  ),
-                  onPressed: () => Navigator.pop(context, 'remove'),
-                  child: const Text('Remover'),
                 ),
-              ],
+              AppButton.quiet(
+                label: 'Remover',
+                icon: AppIcons.lixeira,
+                onPressed: () => Navigator.pop(ctx, 'remove'),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -287,27 +257,14 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
   );
 
   Future<void> _confirmRemove(AssignShift shift, AssignSeat seat) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Remover ${seat.name}?'),
-        content: Text(
-          'Sai do turno de ${shift.start}–${shift.end} em ${shift.spot}.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remover'),
-          ),
-        ],
-      ),
+    final ok = await AppDialog.confirm(
+      context,
+      title: 'Remover ${seat.name}?',
+      message: 'Sai do turno de ${shift.start}–${shift.end} em ${shift.spot}.',
+      confirmLabel: 'Remover',
+      destructive: true,
     );
-    if (ok != true) return;
+    if (!ok) return;
     try {
       _applyResult(await _controller.removeCartAssignment(seat.signupId));
     } catch (error) {
@@ -318,48 +275,20 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
   @override
   Widget build(BuildContext context) {
     final days = _days;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Designar')),
+    return AppPage(
+      title: 'Designar',
       body: _error != null && days == null
-          ? StateMessage(
-              icon: Icons.cloud_off_outlined,
-              title: 'Não foi possível carregar',
-              message: loadErrorText(_error),
-              action: TextButton.icon(
-                onPressed: _loadDays,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Tentar novamente'),
-              ),
-            )
+          ? AppErrorState(message: loadErrorText(_error), onRetry: _loadDays)
           : days == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const AppSkeleton.list()
           : days.isEmpty
-          ? const StateMessage(
-              icon: Icons.event_busy_outlined,
-              title: 'Nenhum dia para designar',
-              message: 'Os pontos TPE ainda não têm turnos.',
+          ? const AppEmpty(
+              icon: AppIcons.calendario,
+              message: 'Nenhum dia para designar. Os pontos TPE ainda não têm turnos.',
             )
           : Column(
               children: [
-                SizedBox(
-                  height: 82,
-                  child: ListView.separated(
-                    controller: _strip,
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
-                    ),
-                    itemCount: days.length,
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(width: 8),
-                    itemBuilder: (context, i) => _DayPill(
-                      day: days[i],
-                      selected: days[i].date == _selected,
-                      onTap: () => _loadDay(days[i].date),
-                    ),
-                  ),
-                ),
+                _WeekStrip(days: days, selected: _selected, onPick: _loadDay),
                 Expanded(child: _dayBody()),
               ],
             ),
@@ -369,19 +298,13 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
   Widget _dayBody() {
     final day = _day;
     if (_error != null) {
-      return StateMessage(
-        icon: Icons.cloud_off_outlined,
-        title: 'Não foi possível carregar',
+      return AppErrorState(
         message: loadErrorText(_error),
-        action: TextButton.icon(
-          onPressed: () => _loadDay(_selected!),
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('Tentar novamente'),
-        ),
+        onRetry: () => _loadDay(_selected!),
       );
     }
     if (day == null || _loadingDay || day.date != _selected) {
-      return const Center(child: CircularProgressIndicator());
+      return const AppSkeleton.list();
     }
     return RefreshIndicator(
       onRefresh: () => _loadDay(day.date),
@@ -404,7 +327,7 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
               Text(
                 '${day.filled}/${day.total}',
                 style: const TextStyle(
-                  color: AppColors.muted,
+                  color: AppColors.inkWeak,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -424,13 +347,10 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
                             !sent.contains(e.$2.signupId),
                       )
                       .length;
-                  return OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(44, 44),
-                    ),
+                  return AppButton.secondary(
                     onPressed: () => _openReminders(day),
-                    icon: const Icon(Icons.chat_outlined, size: 18),
-                    label: Text('Lembretes ($missing)'),
+                    icon: AppIcons.whatsapp,
+                    label: 'Lembretes ($missing)',
                   );
                 },
               ),
@@ -444,9 +364,9 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
             ),
           ],
           if (day.groups.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32),
-              child: Center(child: Text('Sem turnos neste dia')),
+            const AppEmpty(
+              icon: AppIcons.calendario,
+              message: 'Sem turnos neste dia',
             ),
           for (final group in day.groups) ...[
             Padding(
@@ -474,86 +394,209 @@ class _CartAssignScreenState extends ConsumerState<CartAssignScreen> {
   }
 }
 
-class _DayPill extends StatelessWidget {
-  const _DayPill({
+/// Semana (segunda a domingo) do dia escolhido, com setas para a semana
+/// anterior e a próxima que tenham turnos. Sem rolagem lateral.
+class _WeekStrip extends StatelessWidget {
+  const _WeekStrip({
+    required this.days,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final List<AssignDaySummary> days;
+  final String? selected;
+  final ValueChanged<String> onPick;
+
+  static DateTime _monday(DateTime d) =>
+      DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
+
+  @override
+  Widget build(BuildContext context) {
+    final byDate = {for (final d in days) d.date: d};
+    final current =
+        parseIsoDate(selected ?? '') ?? parseIsoDate(days.first.date)!;
+    final monday = _monday(current);
+    final weekDates = [
+      for (var i = 0; i < 7; i++) monday.add(Duration(days: i)),
+    ];
+    String iso(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final mondays = {
+      for (final d in days)
+        if (parseIsoDate(d.date) != null) _monday(parseIsoDate(d.date)!),
+    }.toList()..sort();
+    final before = mondays.where((m) => m.isBefore(monday)).toList();
+    final after = mondays.where((m) => m.isAfter(monday)).toList();
+    void goTo(DateTime week) {
+      final first = days
+          .map((d) => d.date)
+          .firstWhere((d) => _monday(parseIsoDate(d)!) == week);
+      onPick(first);
+    }
+
+    final end = weekDates.last;
+    final label =
+        '${monday.day} ${_monthAbbr[monday.month - 1]} – ${end.day} ${_monthAbbr[end.month - 1]}';
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Semana anterior',
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: before.isEmpty ? null : () => goTo(before.last),
+                icon: const AppIcon(
+                  AppIcons.voltar,
+                  size: 20,
+                  strokeWidth: 2.2,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Próxima semana',
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: after.isEmpty ? null : () => goTo(after.first),
+                icon: const AppIcon(
+                  AppIcons.chevronDireita,
+                  size: 20,
+                  strokeWidth: 2.2,
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              for (final d in weekDates)
+                Expanded(
+                  child: _DayCell(
+                    date: d,
+                    day: byDate[iso(d)],
+                    selected: iso(d) == selected,
+                    onTap: byDate[iso(d)] == null ? null : () => onPick(iso(d)),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _monthAbbr = [
+  'jan',
+  'fev',
+  'mar',
+  'abr',
+  'mai',
+  'jun',
+  'jul',
+  'ago',
+  'set',
+  'out',
+  'nov',
+  'dez',
+];
+
+class _DayCell extends StatelessWidget {
+  const _DayCell({
+    required this.date,
     required this.day,
     required this.selected,
     required this.onTap,
   });
 
-  final AssignDaySummary day;
+  final DateTime date;
+  final AssignDaySummary? day;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final date = parseIsoDate(day.date);
     final fg = selected ? Colors.white : AppColors.ink;
-    final soft = selected ? Colors.white70 : AppColors.muted;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: day.holiday == null
-          ? day.date
-          : '${day.date}, feriado ${day.holiday}',
-      child: Material(
-        color: selected ? AppColors.primary : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Container(
-            width: 64,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: selected ? AppColors.primary : AppColors.border,
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  date == null ? '' : weekdayAbbr(date),
-                  style: TextStyle(
-                    color: soft,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .4,
-                  ),
-                ),
-                Text(
-                  date == null ? '' : '${date.day}'.padLeft(2, '0'),
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    height: 1.1,
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+    final soft = selected ? Colors.white70 : AppColors.inkWeak;
+    final d = day;
+    return Opacity(
+      opacity: d == null ? .35 : 1,
+      child: Semantics(
+        button: d != null,
+        selected: selected,
+        label: d?.holiday == null ? null : 'feriado ${d!.holiday}',
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Material(
+            color: selected ? AppColors.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 64),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (day.holiday != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 3),
-                        child: Icon(
-                          Icons.celebration_outlined,
-                          size: 11,
-                          color: soft,
-                        ),
-                      ),
                     Text(
-                      '${day.filled}/${day.total}',
+                      weekdayAbbr(date),
                       style: TextStyle(
                         color: soft,
-                        fontSize: 11,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w800,
+                        letterSpacing: .3,
                       ),
                     ),
+                    Text(
+                      '${date.day}'.padLeft(2, '0'),
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        height: 1.15,
+                      ),
+                    ),
+                    if (d != null)
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (d.holiday != null)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 2),
+                                child: Icon(
+                                  Icons.celebration_outlined,
+                                  size: 10,
+                                  color: soft,
+                                ),
+                              ),
+                            Text(
+                              '${d.filled}/${d.total}',
+                              style: TextStyle(
+                                color: soft,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 13),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -589,7 +632,8 @@ class _ShiftCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: AppColors.cardShadow,
         border: Border.all(
           color: partial && !shift.past
               ? AppColors.amberLine
@@ -622,7 +666,7 @@ class _ShiftCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Material(
-                color: const Color(0xFFF0F3F2),
+                color: AppColors.graySoft,
                 borderRadius: BorderRadius.circular(12),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
@@ -655,7 +699,7 @@ class _ShiftCard extends StatelessWidget {
                                       const Icon(
                                         Icons.link_rounded,
                                         size: 13,
-                                        color: AppColors.muted,
+                                        color: AppColors.inkWeak,
                                       ),
                                       const SizedBox(width: 3),
                                       Flexible(
@@ -663,7 +707,7 @@ class _ShiftCard extends StatelessWidget {
                                           'com ${seat.partner}',
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            color: AppColors.muted,
+                                            color: AppColors.inkWeak,
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
                                           ),
@@ -989,20 +1033,45 @@ class _AssignSheetState extends ConsumerState<AssignSheet> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(when, style: const TextStyle(color: AppColors.muted)),
+                  Text(when, style: const TextStyle(color: AppColors.inkWeak)),
                   if (widget.lone != null || person != null) ...[
                     const SizedBox(height: 8),
-                    InputChip(
-                      label: Text(
-                        widget.lone?.name ?? person!.name,
-                        overflow: TextOverflow.ellipsis,
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySoft,
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                      backgroundColor: AppColors.doneSoft,
-                      labelStyle: const TextStyle(
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w800,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              widget.lone?.name ?? person!.name,
+                              style: const TextStyle(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          if (widget.lone == null && !_saving)
+                            IconButton(
+                              tooltip: 'Trocar pessoa',
+                              constraints: const BoxConstraints(
+                                minWidth: 44,
+                                minHeight: 36,
+                              ),
+                              onPressed: _back,
+                              icon: const AppIcon(
+                                AppIcons.fechar,
+                                size: 16,
+                                color: AppColors.primary,
+                              ),
+                            )
+                          else
+                            const SizedBox(width: 8),
+                        ],
                       ),
-                      onDeleted: widget.lone == null && !_saving ? _back : null,
                     ),
                   ],
                 ],
@@ -1027,29 +1096,26 @@ class _AssignSheetState extends ConsumerState<AssignSheet> {
                   decoration: const InputDecoration(
                     hintText: 'Buscar pelo nome',
                     isDense: true,
-                    prefixIcon: Icon(Icons.search_rounded),
+                    prefixIcon: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: AppIcon(
+                        AppIcons.busca,
+                        size: 20,
+                        color: AppColors.inkWeak,
+                      ),
+                    ),
                   ),
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: 10),
-                SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  expandedInsets: EdgeInsets.zero,
-                  style: SegmentedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(44),
-                    backgroundColor: Colors.white,
-                    selectedBackgroundColor: AppColors.doneSoft,
-                    selectedForegroundColor: AppColors.primary,
-                    foregroundColor: AppColors.muted,
-                    side: const BorderSide(color: AppColors.border),
-                  ),
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('Disponíveis')),
-                    ButtonSegment(value: false, label: Text('Todos')),
+                AppFilterBar<bool>(
+                  padding: EdgeInsets.zero,
+                  selected: _onlyAvailable,
+                  options: const [
+                    AppFilterOption(true, 'Disponíveis'),
+                    AppFilterOption(false, 'Todos'),
                   ],
-                  selected: {_onlyAvailable},
-                  onSelectionChanged: (set) =>
-                      setState(() => _onlyAvailable = set.first),
+                  onChanged: (v) => setState(() => _onlyAvailable = v),
                 ),
               ],
             ),
@@ -1096,29 +1162,18 @@ class _AssignSheetState extends ConsumerState<AssignSheet> {
 
   Widget _footer() {
     if (_confirmText != null) {
-      return SizedBox(
-        width: double.infinity,
-        child: FilledButton(
-          onPressed: _saving
-              ? null
-              : () => _save(companion: _confirmCompanion, confirm: true),
-          child: _saving
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Confirmar e designar'),
-        ),
+      return AppButton.primary(
+        expand: true,
+        loading: _saving,
+        label: 'Confirmar e designar',
+        onPressed: () => _save(companion: _confirmCompanion, confirm: true),
       );
     }
     if (_companionStep) {
-      return SizedBox(
-        width: double.infinity,
-        child: OutlinedButton(
-          onPressed: _saving ? null : () => _save(),
-          child: const Text('Sem acompanhante'),
-        ),
+      return AppButton.secondary(
+        expand: true,
+        label: 'Sem acompanhante',
+        onPressed: _saving ? null : () => _save(),
       );
     }
     return const SizedBox.shrink();
@@ -1126,22 +1181,17 @@ class _AssignSheetState extends ConsumerState<AssignSheet> {
 
   Widget _list() {
     if (_loadError != null) {
-      return StateMessage(
-        icon: Icons.cloud_off_outlined,
-        title: 'Não foi possível carregar',
-        message: loadErrorText(_loadError),
-        action: TextButton(
-          onPressed: _load,
-          child: const Text('Tentar de novo'),
-        ),
-      );
+      return AppErrorState(message: loadErrorText(_loadError), onRetry: _load);
     }
     if (_candidates == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const AppSkeleton.list();
     }
     final people = _visible();
     if (people.isEmpty) {
-      return const Center(child: Text('Ninguém encontrado'));
+      return const AppEmpty(
+        icon: AppIcons.busca,
+        message: 'Ninguém encontrado',
+      );
     }
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
@@ -1224,7 +1274,7 @@ class _CandidateTile extends StatelessWidget {
                       Text(
                         count,
                         style: const TextStyle(
-                          color: AppColors.muted,
+                          color: AppColors.inkWeak,
                           fontSize: 13,
                         ),
                       ),
@@ -1233,7 +1283,7 @@ class _CandidateTile extends StatelessWidget {
                           c.reason!,
                           style: TextStyle(
                             color: c.blocked
-                                ? AppColors.muted
+                                ? AppColors.inkWeak
                                 : AppColors.amber,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -1275,17 +1325,14 @@ class _ReminderButton extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            OutlinedButton.icon(
+            AppButton.secondary(
               onPressed: reminder.canSend
                   ? () async {
                       if (!await openReminder(seat)) onFail();
                     }
                   : null,
-              icon: Icon(
-                done ? Icons.check_rounded : Icons.chat_outlined,
-                size: 18,
-              ),
-              label: Text(done ? 'Enviado' : 'Lembrar no WhatsApp'),
+              icon: done ? AppIcons.check : AppIcons.whatsapp,
+              label: done ? 'Enviado' : 'Lembrar no WhatsApp',
             ),
             if (!reminder.canSend && reminder.reason != null)
               Padding(
@@ -1388,29 +1435,22 @@ class _RemindersSheetState extends State<RemindersSheet> {
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: SegmentedButton<bool>(
-                showSelectedIcon: false,
-                expandedInsets: EdgeInsets.zero,
-                style: SegmentedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44),
-                  backgroundColor: Colors.white,
-                  selectedBackgroundColor: AppColors.doneSoft,
-                  selectedForegroundColor: AppColors.primary,
-                  foregroundColor: AppColors.muted,
-                  side: const BorderSide(color: AppColors.border),
-                ),
-                segments: const [
-                  ButtonSegment(value: true, label: Text('Faltam')),
-                  ButtonSegment(value: false, label: Text('Todos')),
+              child: AppFilterBar<bool>(
+                padding: EdgeInsets.zero,
+                selected: _onlyMissing,
+                options: const [
+                  AppFilterOption(true, 'Faltam'),
+                  AppFilterOption(false, 'Todos'),
                 ],
-                selected: {_onlyMissing},
-                onSelectionChanged: (set) =>
-                    setState(() => _onlyMissing = set.first),
+                onChanged: (v) => setState(() => _onlyMissing = v),
               ),
             ),
             Expanded(
               child: rows.isEmpty
-                  ? const Center(child: Text('Todos enviados'))
+                  ? const AppEmpty(
+                      icon: AppIcons.check,
+                      message: 'Todos enviados',
+                    )
                   : ListView(
                       controller: widget.scroll,
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -1459,7 +1499,10 @@ class _ReminderRow extends StatelessWidget {
                 ),
                 Text(
                   '${shift.start} · ${shift.spot}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                  style: const TextStyle(
+                    color: AppColors.inkWeak,
+                    fontSize: 13,
+                  ),
                 ),
                 if (!reminder.canSend && reminder.reason != null)
                   Text(
@@ -1481,18 +1524,14 @@ class _ReminderRow extends StatelessWidget {
               icon: Icons.check_rounded,
             )
           else
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(44, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
+            AppButton.primary(
               onPressed: reminder.canSend
                   ? () async {
                       if (!await openReminder(seat)) onFail();
                     }
                   : null,
-              icon: const Icon(Icons.chat_outlined, size: 18),
-              label: const Text('WhatsApp'),
+              icon: AppIcons.whatsapp,
+              label: 'WhatsApp',
             ),
         ],
       ),

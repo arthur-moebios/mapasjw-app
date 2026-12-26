@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
+import '../ui/ui.dart';
 import 'cart_assign_screen.dart';
 import 'my_cart_day_screen.dart';
 import 'native_state_message.dart';
@@ -85,74 +85,38 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     );
     final app = ref.watch(mobileAppControllerProvider).requireValue;
     final congregationId = app.selectedCongregationId;
+    final section = _showMyDay && app.hasMyCartDay
+        ? 'dia'
+        : (_showSignups ? 'marcacoes' : 'calendario');
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Carrinho'),
-        actions: [
-          if (app.canManageCart && congregationId != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(44, 44),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                ),
-                onPressed: () => openCartAssign(context, spotOrder: _spotOrder),
-                icon: const Icon(Icons.edit_calendar_outlined, size: 18),
-                label: const Text('Designar'),
-              ),
-            ),
-        ],
-      ),
+    return AppPage(
+      title: 'Carrinho',
+      trailing: app.canManageCart && congregationId != null
+          ? AppButton.primary(
+              label: 'Designar',
+              onPressed: () => openCartAssign(context, spotOrder: _spotOrder),
+            )
+          : null,
       body: congregationId == null
-          ? const StateMessage(
-              icon: Icons.apartment_outlined,
-              title: 'Escolha uma congregação',
-              message: 'Selecione uma congregação para ver o carrinho.',
+          ? const AppEmpty(
+              icon: AppIcons.pessoas,
+              message: 'Escolha uma congregação para ver o carrinho.',
             )
           : Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Calendário'),
-                          selected: !_showSignups && !_showMyDay,
-                          onSelected: (_) => setState(() {
-                            _showSignups = false;
-                            _showMyDay = false;
-                          }),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Minhas marcações'),
-                          selected: _showSignups,
-                          onSelected: (_) => setState(() {
-                            _showSignups = true;
-                            _showMyDay = false;
-                          }),
-                        ),
-                        if (app.hasMyCartDay)
-                          ChoiceChip(
-                            avatar: const Icon(
-                              Icons.shopping_cart_outlined,
-                              size: 16,
-                            ),
-                            label: const Text('Meu dia'),
-                            selected: _showMyDay,
-                            onSelected: (_) => setState(() {
-                              _showMyDay = true;
-                              _showSignups = false;
-                            }),
-                          ),
-                      ],
-                    ),
-                  ),
+                AppFilterBar<String>(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+                  selected: section,
+                  options: [
+                    const AppFilterOption('calendario', 'Calendário'),
+                    const AppFilterOption('marcacoes', 'Minhas marcações'),
+                    if (app.hasMyCartDay)
+                      const AppFilterOption('dia', 'Meu dia'),
+                  ],
+                  onChanged: (v) => setState(() {
+                    _showSignups = v == 'marcacoes';
+                    _showMyDay = v == 'dia';
+                  }),
                 ),
                 Expanded(
                   child: _showMyDay && app.hasMyCartDay
@@ -172,18 +136,12 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     future: _calendar,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(child: CircularProgressIndicator());
+        return const AppSkeleton.list();
       }
       if (snapshot.hasError) {
-        return StateMessage(
-          icon: Icons.cloud_off_outlined,
-          title: 'Não foi possível carregar',
+        return AppErrorState(
           message: loadErrorText(snapshot.error),
-          action: TextButton.icon(
-            onPressed: _reloadCalendar,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Tentar novamente'),
-          ),
+          onRetry: _reloadCalendar,
         );
       }
       _spotOrder = spotOrderOf(snapshot.requireData.spots.map((s) => s.id));
@@ -213,31 +171,25 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     future: _signups,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(child: CircularProgressIndicator());
+        return const AppSkeleton.list();
       }
       if (snapshot.hasError) {
-        return StateMessage(
-          icon: Icons.cloud_off_outlined,
-          title: 'Não foi possível carregar',
+        return AppErrorState(
           message: loadErrorText(snapshot.error),
-          action: TextButton.icon(
-            onPressed: _reloadSignups,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Tentar novamente'),
-          ),
+          onRetry: _reloadSignups,
         );
       }
       final data = snapshot.requireData;
       if (!data.linked) {
-        return const StateMessage(
-          icon: Icons.link_off_outlined,
+        return const MyCartNotice(
+          icon: AppIcons.pessoa,
           title: 'Conta sem publicador vinculado',
           message: 'Peça a um responsável para vincular sua conta.',
         );
       }
       if (data.signups.isEmpty) {
-        return const StateMessage(
-          icon: Icons.event_busy_outlined,
+        return const MyCartNotice(
+          icon: AppIcons.calendario,
           title: 'Nenhuma marcação',
           message: 'Você ainda não tem turnos no carrinho.',
         );
@@ -271,7 +223,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     try {
       await _calendar;
     } catch (_) {
-      // O erro já aparece na tela, com "Tentar novamente".
+      // O erro já aparece na tela, com "Tentar de novo".
     }
   }
 
@@ -282,7 +234,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     try {
       await _signups;
     } catch (_) {
-      // O erro já aparece na tela, com "Tentar novamente".
+      // O erro já aparece na tela, com "Tentar de novo".
     }
   }
 }
@@ -312,9 +264,10 @@ void openCartAssign(
   );
 }
 
-/// Texto da linha de nomes de um turno: "Clara · Joana".
+/// Texto da linha de nomes de um turno: "Clara · Joana". O servidor manda
+/// também os assentos vazios (sem nome): eles já aparecem como vagas.
 String shiftNames(CartShift shift) =>
-    shift.people.map((p) => p.firstName ?? 'Sem nome').join(' · ');
+    shift.people.map((p) => p.firstName).nonNulls.join(' · ');
 
 /// Turno casa com a busca por nome (inclui o parceiro da dupla).
 bool shiftMatches(CartShift shift, String query) {
@@ -366,6 +319,40 @@ class _CalendarBodyState extends State<_CalendarBody> {
 
   Map<int, int> get _order => spotOrderOf(widget.data.spots.map((s) => s.id));
 
+  Future<void> _pickSpot() async {
+    final spots = widget.data.spots;
+    await showAppSheet<void>(
+      context,
+      title: 'Ponto do carrinho',
+      builder: (ctx) => AppSheetGroup(
+        children: [
+          AppSheetItem(
+            label: 'Todos os pontos',
+            selected: widget.spotId == null,
+            onTap: () {
+              Navigator.pop(ctx);
+              widget.onSpot(null);
+            },
+          ),
+          for (final spot in spots)
+            AppSheetItem(
+              label: spot.name,
+              selected: widget.spotId == spot.id,
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onSpot(spot.id);
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  String get _thisMonth {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
@@ -379,8 +366,7 @@ class _CalendarBodyState extends State<_CalendarBody> {
       if (searching || narrowing) {
         final hits = day.shifts
             .where(
-              (s) =>
-                  (!searching || shiftMatches(s, _query)) && women.shows(s),
+              (s) => (!searching || shiftMatches(s, _query)) && women.shows(s),
             )
             .toList();
         if (hits.isEmpty) continue;
@@ -393,44 +379,43 @@ class _CalendarBodyState extends State<_CalendarBody> {
       }
     }
     final empty = !data.hasShifts || days.isEmpty;
+    final spotName = widget.spotId == null
+        ? 'Todos os pontos'
+        : data.spots
+                  .where((s) => s.id == widget.spotId)
+                  .map((s) => s.name)
+                  .firstOrNull ??
+              'Todos os pontos';
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
         children: [
-          MonthSwitcher(
+          if (data.spots.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _SpotButton(
+                  label: spotName,
+                  badge: widget.spotId == null
+                      ? null
+                      : SpotBadge(index: _spotIndex(widget.spotId), size: 18),
+                  onTap: _pickSpot,
+                ),
+              ),
+            ),
+          _MonthBar(
             label: monthLabel(data.month),
             previous: data.previousMonth,
             next: data.nextMonth,
             onMonth: widget.onMonth,
+            onToday: data.month == _thisMonth
+                ? null
+                : () => widget.onMonth(_thisMonth),
           ),
-          if (data.spots.length > 1)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  ChoiceChip(
-                    label: const Text('Todos os pontos'),
-                    selected: widget.spotId == null,
-                    onSelected: (_) => widget.onSpot(null),
-                  ),
-                  for (final spot in data.spots) ...[
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      avatar: SpotBadge(index: _spotIndex(spot.id), size: 18),
-                      label: Text(spot.name),
-                      selected: widget.spotId == spot.id,
-                      showCheckmark: false,
-                      onSelected: (_) => widget.onSpot(
-                        widget.spotId == spot.id ? null : spot.id,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
@@ -440,11 +425,18 @@ class _CalendarBodyState extends State<_CalendarBody> {
                   decoration: InputDecoration(
                     hintText: 'Buscar nome',
                     isDense: true,
-                    prefixIcon: const Icon(Icons.search_rounded),
+                    prefixIcon: const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: AppIcon(
+                        AppIcons.busca,
+                        size: 20,
+                        color: AppColors.inkWeak,
+                      ),
+                    ),
                     suffixIcon: searching
                         ? IconButton(
                             tooltip: 'Limpar',
-                            icon: const Icon(Icons.close_rounded),
+                            icon: const AppIcon(AppIcons.fechar, size: 18),
                             onPressed: () {
                               _search.clear();
                               setState(() => _query = '');
@@ -483,28 +475,15 @@ class _CalendarBodyState extends State<_CalendarBody> {
                     ? '1 turno'
                     : '$found turnos',
                 style: const TextStyle(
-                  color: AppColors.muted,
+                  color: AppColors.inkWeak,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ),
           if (empty && !searching && !narrowing)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.event_busy_outlined,
-                      size: 36,
-                      color: AppColors.gray,
-                    ),
-                    SizedBox(height: 8),
-                    Text('Nenhum turno neste mês'),
-                  ],
-                ),
-              ),
+            const AppEmpty(
+              icon: AppIcons.calendario,
+              message: 'Nenhum turno neste mês',
             ),
           for (final day in days)
             _DayBlock(
@@ -519,6 +498,117 @@ class _CalendarBodyState extends State<_CalendarBody> {
       ),
     );
   }
+}
+
+class _SpotButton extends StatelessWidget {
+  const _SpotButton({required this.label, required this.onTap, this.badge});
+
+  final String label;
+  final Widget? badge;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: InkWell(
+      key: const ValueKey('cart-spot-picker'),
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppColors.primarySoft,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (badge != null) ...[badge!, const SizedBox(width: 8)],
+              Flexible(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const AppIcon(
+                AppIcons.chevronBaixo,
+                size: 18,
+                color: AppColors.primary,
+                strokeWidth: 2.2,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Mês com setas e "Hoje".
+class _MonthBar extends StatelessWidget {
+  const _MonthBar({
+    required this.label,
+    required this.previous,
+    required this.next,
+    required this.onMonth,
+    this.onToday,
+  });
+
+  final String label;
+  final String? previous;
+  final String? next;
+  final ValueChanged<String> onMonth;
+  final VoidCallback? onToday;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      IconButton(
+        tooltip: 'Mês anterior',
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        onPressed: previous == null ? null : () => onMonth(previous!),
+        icon: const AppIcon(AppIcons.voltar, size: 20, strokeWidth: 2.2),
+      ),
+      Expanded(
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: AppColors.ink,
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Próximo mês',
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        onPressed: next == null ? null : () => onMonth(next!),
+        icon: const AppIcon(
+          AppIcons.chevronDireita,
+          size: 20,
+          strokeWidth: 2.2,
+        ),
+      ),
+      if (onToday != null)
+        TextButton(
+          onPressed: onToday,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            backgroundColor: Colors.transparent,
+            foregroundColor: AppColors.primary,
+          ),
+          child: const Text('Hoje'),
+        ),
+    ],
+  );
 }
 
 class _DayBlock extends StatelessWidget {
@@ -547,22 +637,25 @@ class _DayBlock extends StatelessWidget {
       margin: const EdgeInsets.only(top: 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: day.today ? AppColors.primary : AppColors.border,
+        ),
+        boxShadow: AppColors.cardShadow,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            color: const Color(0xFFF0F3F2),
+            color: day.today ? AppColors.primarySoft : AppColors.graySoft,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
             child: Row(
               children: [
                 Text(
                   abbr,
                   style: const TextStyle(
-                    color: AppColors.muted,
+                    color: AppColors.inkWeak,
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
                     letterSpacing: .6,
@@ -597,7 +690,7 @@ class _DayBlock extends StatelessWidget {
                   Text(
                     '${day.filled}/${day.total}',
                     style: const TextStyle(
-                      color: AppColors.muted,
+                      color: AppColors.inkWeak,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -674,13 +767,14 @@ class _ShiftRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        color: womenHighlight ? _womenSoft : null,
+        color: womenHighlight ? AppColors.blueSoft : null,
+        constraints: const BoxConstraints(minHeight: 56),
         padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             SizedBox(
-              width: 50,
+              width: 52,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -696,7 +790,7 @@ class _ShiftRow extends StatelessWidget {
                   Text(
                     shift.end ?? '',
                     style: const TextStyle(
-                      color: AppColors.muted,
+                      color: AppColors.inkWeak,
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                     ),
@@ -716,10 +810,10 @@ class _ShiftRow extends StatelessWidget {
                       Flexible(
                         child: Text(
                           shift.spot.toUpperCase(),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: AppColors.muted,
+                            color: AppColors.inkWeak,
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
                           ),
@@ -741,6 +835,14 @@ class _ShiftRow extends StatelessWidget {
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
+                        )
+                      else if (chip == null)
+                        const Text(
+                          'Ninguém',
+                          style: TextStyle(
+                            color: AppColors.inkWeak,
+                            fontSize: 14,
+                          ),
                         ),
                       ?chip,
                       if (womenHighlight) _WomenBadge(count: shift.womenOnly),
@@ -760,7 +862,12 @@ class _ShiftRow extends StatelessWidget {
               ),
             ),
             if (onTap != null)
-              const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
+              const AppIcon(
+                AppIcons.chevronDireita,
+                size: 18,
+                color: AppColors.arrow,
+                strokeWidth: 2,
+              ),
           ],
         ),
       ),
@@ -776,22 +883,16 @@ class _SignupTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (statusLabel, tone) = switch (signup.status) {
-      'aprovada' => ('Aprovada', AppChipTone.primary),
-      'recusada' => ('Recusada', AppChipTone.gray),
-      _ => ('Pendente', AppChipTone.amber),
+      'aprovada' => ('Aprovada', AppStatusTone.green),
+      'recusada' => ('Recusada', AppStatusTone.gray),
+      _ => ('Pendente', AppStatusTone.amber),
     };
     final when = signup.weekly
         ? signup.whenLabel
         : (signup.date == null ? 'Data a definir' : _dayText(signup.date));
     final range = _range(signup.start, signup.end);
-    return Container(
+    return AppCard(
       margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.border),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -804,7 +905,7 @@ class _SignupTile extends StatelessWidget {
                   style: const TextStyle(
                     color: AppColors.ink,
                     fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -818,13 +919,13 @@ class _SignupTile extends StatelessWidget {
                 if (signup.partner != null)
                   Text(
                     'com ${signup.partner}',
-                    style: const TextStyle(color: AppColors.muted),
+                    style: const TextStyle(color: AppColors.inkWeak),
                   ),
                 if (signup.role != null || signup.spot?.address != null)
                   Text(
                     [?signup.role, ?signup.spot?.address].join(' · '),
                     style: const TextStyle(
-                      color: AppColors.muted,
+                      color: AppColors.inkWeak,
                       fontSize: 13,
                     ),
                   ),
@@ -836,17 +937,12 @@ class _SignupTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          AppChip(statusLabel, tone: tone),
+          AppStatusChip(statusLabel, tone, dot: true),
         ],
       ),
     );
   }
 }
-
-/// Roxo discreto do destaque "Só mulheres".
-const Color _womenSoft = Color(0xFFF5F0FB);
-const Color _womenInk = Color(0xFF6B3FA0);
-const Color _womenLine = Color(0xFFD9C8EE);
 
 /// Selo "♀ 2 mulheres" / "♀ sozinha" (ícone, não emoji).
 class _WomenBadge extends StatelessWidget {
@@ -858,19 +954,19 @@ class _WomenBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
     decoration: BoxDecoration(
-      color: _womenSoft,
+      color: AppColors.blueSoft,
       borderRadius: BorderRadius.circular(999),
-      border: Border.all(color: _womenLine),
+      border: Border.all(color: AppColors.blue.withValues(alpha: .35)),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(Icons.female_rounded, size: 14, color: _womenInk),
+        const Icon(Icons.female_rounded, size: 14, color: AppColors.blue),
         const SizedBox(width: 3),
         Text(
           womenOnlyLabel(count),
           style: const TextStyle(
-            color: _womenInk,
+            color: AppColors.blue,
             fontSize: 12,
             fontWeight: FontWeight.w700,
             height: 1.2,
@@ -904,7 +1000,7 @@ class _WomenOnlyBar extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Icon(Icons.female_rounded, size: 20, color: _womenInk),
+            const Icon(Icons.female_rounded, size: 20, color: AppColors.blue),
             const SizedBox(width: 8),
             const Expanded(
               child: Text(
@@ -936,18 +1032,20 @@ class _WomenOnlyBar extends StatelessWidget {
                     : '$count turnos só com mulheres neste período',
                 key: const ValueKey('women-only-count'),
                 style: const TextStyle(
-                  color: _womenInk,
+                  color: AppColors.blue,
                   fontWeight: FontWeight.w700,
                   fontSize: 13,
                 ),
               ),
               if (count > 0)
-                FilterChip(
+                KeyedSubtree(
                   key: const ValueKey('women-only-filter'),
-                  label: const Text('Mostrar só esses'),
-                  selected: view.onlyThose,
-                  showCheckmark: false,
-                  onSelected: onOnlyThose,
+                  child: AppFilterBar<bool>(
+                    padding: EdgeInsets.zero,
+                    selected: view.onlyThose,
+                    options: const [AppFilterOption(true, 'Mostrar só esses')],
+                    onChanged: (_) => onOnlyThose(!view.onlyThose),
+                  ),
                 ),
             ],
           ),

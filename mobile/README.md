@@ -11,8 +11,8 @@ instalação existente e seus dados locais.
 O login Google acontece no navegador do sistema e retorna ao app pelo deep link
 PKCE. O token da API fica no armazenamento seguro do aparelho.
 
-O app só solicita localização quando a pessoa toca em **Minha localização** ou
-escolhe iniciar um trajeto. O registro em segundo plano exige confirmação e as
+O app só solicita localização quando a pessoa toca no botão **onde estou** de um
+mapa, usa "Estou aqui"/"Mais perto de mim" ou escolhe iniciar um trajeto. O registro em segundo plano exige confirmação e as
 permissões correspondentes, verifica novamente no servidor se o território pode
 ser trabalhado naquele horário e pode ser encerrado pelo usuário. Pontos
 temporariamente sem conexão ficam numa fila local até o envio ser confirmado.
@@ -61,13 +61,58 @@ este roteiro completo:
 Rollback: espelhe um `ref` anterior com o script e publique-o com uma versão
 maior (a publicação rejeita versões fora de ordem).
 
+## Casca nova (versão 2.0)
+
+O app usa o mesmo layout do site no celular: barra Início · Módulos · centro (Novo ou Mapa) · vaga (Pendências, Mapa, Meu dia ou
+Cartas) · Conta, módulos com folha de seções aberta pelo título, listas em cartão, chips de situação e folhas de baixo.
+
+- **A casca vem do servidor** (`GET /api/mobile/shell`, montada por `App\Support\Novo\Casca`, a mesma do site). Módulo, seção ou ação que
+  mudar no site muda no app sem versão nova. Cada item traz `route` (nome da rota do site), `params` e `url`.
+- `lib/shell/native_routes.dart` liga rota → tela nativa. O que não está lá abre no navegador do aparelho. Para tornar uma seção
+  nativa: criar a tela e registrar a rota ali.
+- `lib/ui/` tem as peças (`AppPage`, `AppListRow`, `AppSheet`, `AppDialog`, `AppStatusChip`…). Tela nova usa só essas peças; as regras
+  de uso são as mesmas de `docs/cartas-app-ui.md`.
+- `GET /home`, `/pending`, `/search`, `/profile`, `/my-group` alimentam Início, Pendências, busca, Meu perfil e Meu grupo. Contrato completo
+  com exemplos em `docs/api-movel-casca.md`.
+- Casca, Início e Pendências ficam guardados no aparelho: o app abre na hora e atualiza por trás. Sem internet, abre com o que
+  estava salvo e avisa; o login nunca é apagado por falta de rede (só com 401).
+
+## Localização e trajeto
+
+- **Um mapa só**: `lib/location/ui/app_map.dart` (Google Maps, ponto azul, onde estou → seguir, satélite, enquadrar). Nenhuma tela usa
+  `GoogleMap` direto. Abrir um mapa não pede permissão; quem pede é o botão.
+- **Permissão** (`location_access.dart`, `ui/location_help.dart`): cada problema (GPS desligado, negada, bloqueada, só aproximada) tem uma folha
+  com o botão que resolve. "Durante o uso" basta para gravar com a tela bloqueada; "Sempre" não é exigido.
+- **Trajeto** (`route_recorder.dart`): motor único, no isolado principal no iPhone e no serviço em primeiro plano no Android. A sessão e a
+  fila ficam no banco local: sobrevivem a falta de sinal, app fechado e reinício. Envia em lotes; ponto ruim é descartado com
+  aviso de GPS fraco; queda do GPS pausa em vez de encerrar. Dá para pausar, continuar e retomar um trajeto interrompido.
+- **Servidor**: ponto inválido volta em `discarded_client_ids` (não derruba o lote), a janela de horário vale pela hora do ponto e o que
+  ficou sem sinal é aceito por até 72 h.
+- **Como chegar** (`ui/directions.dart`): Google Maps, Waze e Mapas da Apple por link https; lembra a última escolha.
+- **Trecho A→B** (`lib/features/street_segment`): mesmo cálculo do site; "Estou aqui" usa a posição como ponto A ou B.
+- **Foto e QR**: canal nativo próprio (`PhotoAndQrChannel` em Swift e Kotlin), sem plugin nem biblioteca nova. O iPhone lê o QR dentro do
+  app; no Android quem lê é a câmera do aparelho (leitor próprio exigiria a biblioteca `play-services-code-scanner`, a aprovar).
+- **Uma leitura de GPS por vez** (`position_hub.dart`): o plugin entrega a mesma leitura a quem pede depois. O hub deixa o gravador
+  mandar (segundo plano) mesmo com um mapa aberto antes; mapas e "Estou aqui" recebem as mesmas posições. Não ouvir o plugin direto.
+
+## Prova em iPhone e Android simulados
+
+`mobile/ci/app-e2e.yml` roda no espelho: liga um iPhone simulado e um Android emulado, instala o app com o roteiro
+`mobile/flutter/integration_test/app_test.dart` e um servidor falso (`mobile/e2e/servidor.py`, dados fictícios) que também comanda o
+aparelho: move o GPS, manda o app para segundo plano, corta a internet e tira fotos da tela. Nada é publicado.
+
+- Disparar: push num ramo `e2e/<nome>` do espelho ou `gh workflow run app-e2e.yml -R arthur-moebios/mapasjw-app`.
+- No Android a chave do mapa é fictícia e o Google não desenha nada (fundo liso); os desenhos se conferem nas fotos do iPhone.
+- Ler: baixe os artefatos `e2e-ios` e `e2e-android` (`resultado.json`, fotos e log). Um passo reprovado reprova a execução.
+- Tela sem aparelho: `flutter test tool/capturas/<area>_test.dart --dart-define=CAPTURAS=/pasta` desenha as telas em PNG.
+
 ## Carrinho: Meu dia, "Só mulheres" e Campo somente leitura
 
 - **Meu dia no carrinho** (`/api/mobile/my-cart`): com `has_my_cart_day` no
   `bootstrap` o Início ganha o cartão "Meu dia no carrinho" (próximo turno ou
   "Você tem turno hoje"). Quem já tem o Carrinho (`tpl.view`) abre a mesma tela
   como seção **Meu dia** dentro dele; os demais abrem a tela própria. Sem
-  ligação, **Conta → Participo do carrinho (TPE)** pede telefone e nome
+  ligação, **Conta (ou Módulos) → Participo do carrinho (TPE)** pede telefone e nome
   (`POST /link`) e atualiza o bootstrap. Sem conta, a tela de entrada tem
   **Sou do carrinho (TPE)** (`POST /access`, com escolha de congregação quando
   o telefone está em mais de uma): o token `mcd_...` (90 dias) fica no
@@ -113,7 +158,7 @@ valendo para versões anteriores do app.
 
 ## Acompanhar: cobertura, cartões em aberto, S-13-T e dirigentes
 
-A tela de acompanhamento, aberta em **Conta → Mais recursos → Cobertura**
+A tela de acompanhamento, aberta nas seções de **Casa em casa** (Em aberto, Cobertura, S-13-T) e de **Pessoas** (Dirigentes)
 (para quem vê cartões de rua; não é mais uma aba da barra inferior), reúne as visões de
 acompanhamento do território, com os mesmos cálculos da web (serviços
 compartilhados no Laravel) e só carrega quando é aberta:
@@ -139,7 +184,7 @@ compartilhados no Laravel) e só carrega quando é aberta:
 
 ## Assistência e Cronômetros (consulta)
 
-Duas telas somente de leitura em **Conta → Mais recursos**, visíveis com a
+Duas telas somente de leitura em **Módulos → Reuniões**, visíveis com a
 permissão `assistencia.view` (flag `can_view_attendance` no `bootstrap`):
 
 - **Assistência** (`lib/screens/attendance_screen.dart`): navegação por mês,

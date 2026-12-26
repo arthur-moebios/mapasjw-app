@@ -1,15 +1,32 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 import 'dart:ui';
 
-import 'package:dio/dio.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../data/mobile_api.dart';
 import '../data/pending_route_store.dart';
+import '../location/current_position.dart';
+import '../location/location_access.dart';
+import '../location/position_hub.dart';
+import '../location/route_point_filter.dart';
+import '../location/route_recorder.dart';
+import '../location/route_service_worker.dart';
+import '../location/route_uploader.dart';
+
+/// Chave do token de acesso no armazenamento seguro (a mesma do controlador).
+const String accessTokenStorageKey = 'mapasjw_access_token';
+
+Future<String?> readStoredAccessToken() async {
+  try {
+    return await const FlutterSecureStorage().read(key: accessTokenStorageKey);
+  } on Object {
+    return null;
+  }
+}
 
 class RouteTrackingEvent {
   const RouteTrackingEvent({
@@ -22,6 +39,8 @@ class RouteTrackingEvent {
     this.territoryId,
     this.streetCardId,
     this.isTest,
+    this.snapshot,
+    this.interrupted,
   });
 
   final bool? active;
@@ -33,6 +52,12 @@ class RouteTrackingEvent {
   final int? territoryId;
   final int? streetCardId;
   final bool? isTest;
+
+  /// Retrato completo do gravador (distância, tempo, pausa, GPS fraco…).
+  final RouteSnapshot? snapshot;
+
+  /// `true`: achou um trajeto interrompido; `false`: ele foi resolvido.
+  final bool? interrupted;
 }
 
 Future<void> configureRouteBackgroundService() async {
@@ -43,107 +68,165 @@ Future<void> configureRouteBackgroundService() async {
       autoStart: false,
       autoStartOnBoot: false,
       isForegroundMode: true,
-      initialNotificationTitle: 'Mapas JW · trajeto ativo',
-      initialNotificationContent: 'Preparando o registro do trajeto…',
+      initialNotificationTitle: 'Mapas JW',
+      initialNotificationContent: 'Trajeto em registro',
       foregroundServiceNotificationId: 8642,
       foregroundServiceTypes: [AndroidForegroundType.location],
     ),
   );
 }
 
+/// Texto para a pessoa quando o GPS cai no meio do trajeto.
+String gpsLossMessage(Object error) => error is PermissionDeniedException
+    ? 'A permissão de localização foi retirada. Libere para continuar.'
+    : 'A localização foi desligada. Ligue para continuar.';
+
+/// Posições do GPS já no formato do gravador. Passa pelo [PositionHub] para a
+/// configuração de segundo plano valer mesmo com um mapa aberto.
+Stream<GpsFix> gpsFixes({required bool apple, PositionHub? hub}) =>
+    (hub ?? PositionHub.instance)
+        .recording(
+          apple
+              ? AppleSettings(
+                  accuracy: LocationAccuracy.best,
+                  activityType: ActivityType.fitness,
+                  distanceFilter: 8,
+                  pauseLocationUpdatesAutomatically: false,
+                  showBackgroundLocationIndicator: true,
+                  allowBackgroundLocationUpdates: true,
+                )
+              : AndroidSettings(
+                  accuracy: LocationAccuracy.best,
+                  distanceFilter: 8,
+                  intervalDuration: const Duration(seconds: 5),
+                ),
+        )
+        .map(
+          (position) => GpsFix(
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy,
+            timestamp: position.timestamp,
+          ),
+        );
+
 @pragma('vm:entry-point')
 void androidRouteServiceEntrypoint(ServiceInstance service) {
   DartPluginRegistrant.ensureInitialized();
-  _AndroidRouteWorker(service).attach();
+  final store = PendingRouteStore.instance;
+  String? tokenOverride;
+  Future<String?> readToken() async =>
+      await readStoredAccessToken() ?? tokenOverride;
+  final recorder = RouteRecorder(
+    positions: () => gpsFixes(apple: false),
+    gpsErrorMessage: gpsLossMessage,
+    store: store,
+    uploader: RouteUploader(
+      api: MobileApi(),
+      store: store,
+      readToken: readToken,
+    ),
+  );
+  final instance = service;
+  RouteServiceWorker(
+    on: service.on,
+    invoke: service.invoke,
+    store: store,
+    recorder: recorder,
+    stopSelf: service.stopSelf,
+    tokenSink: (token) => tokenOverride = token,
+    setNotification: instance is AndroidServiceInstance
+        ? (title, content) => instance.setForegroundNotificationInfo(
+            title: title,
+            content: content,
+          )
+        : null,
+  ).attach();
 }
 
+/// Ponto único da tela para o trajeto. No Android o gravador roda no serviço
+/// em primeiro plano; no iPhone, no isolado principal. O motor é o mesmo.
 class RouteTrackingService {
-  RouteTrackingService({MobileApi? api, PendingRouteStore? store})
-    : _api = api ?? MobileApi(),
-      _store = store ?? PendingRouteStore.instance {
-    _service.on('route_status').listen(_onServiceStatus);
-    _service.on('route_position').listen(_onServicePosition);
-    _service.on('route_queue').listen(_onServiceQueue);
-    _service.on('route_problem').listen(_onServiceProblem);
+  RouteTrackingService({
+    MobileApi? api,
+    RouteStore? store,
+    this.background,
+    LocationAccess? access,
+    CurrentPosition? currentPosition,
+    Future<String?> Function()? readToken,
+    this.positions,
+    DateTime Function()? now,
+    bool? isAndroid,
+    this.startConfirmTimeout = const Duration(seconds: 12),
+    this.startPollEvery = const Duration(seconds: 1),
+  }) : _api = api ?? MobileApi(),
+       _store = store ?? PendingRouteStore.instance,
+       _access = access ?? LocationAccess(),
+       _readTokenOverride = readToken,
+       _now = now ?? DateTime.now,
+       _isAndroid = isAndroid ?? Platform.isAndroid {
+    _currentPosition = currentPosition ?? CurrentPosition(access: _access);
+    if (_isAndroid) _listenToService();
   }
 
   final MobileApi _api;
-  final PendingRouteStore _store;
-  final FlutterBackgroundService _service = FlutterBackgroundService();
+  final RouteStore _store;
+  final FlutterBackgroundService? background;
+  final LocationAccess _access;
+  final Future<String?> Function()? _readTokenOverride;
+  final Stream<GpsFix> Function()? positions;
+  final DateTime Function() _now;
+  final bool _isAndroid;
+  final Duration startConfirmTimeout;
+  final Duration startPollEvery;
+  late final CurrentPosition _currentPosition;
+
   final StreamController<RouteTrackingEvent> _events =
       StreamController<RouteTrackingEvent>.broadcast();
+  final StreamController<RouteSnapshot> _serviceSnapshots =
+      StreamController<RouteSnapshot>.broadcast(sync: true);
+  final List<StreamSubscription<Object?>> _serviceSubscriptions = [];
 
-  StreamSubscription<Position>? _iosPositionSubscription;
-  Timer? _iosFlushTimer;
-  Map<String, Object?>? _iosSession;
-  bool _iosFlushInProgress = false;
+  RouteRecorder? _recorder;
+  StreamSubscription<RouteSnapshot>? _recorderSubscription;
+  String? _memoryToken;
+  RouteSnapshot _snapshot = const RouteSnapshot();
+  bool _starting = false;
+
+  FlutterBackgroundService get _service =>
+      background ?? FlutterBackgroundService();
 
   Stream<RouteTrackingEvent> get events => _events.stream;
+  RouteSnapshot get snapshot => _snapshot;
+  LocationAccess get access => _access;
 
   Future<void> dispose() async {
-    await _iosPositionSubscription?.cancel();
-    _iosFlushTimer?.cancel();
+    for (final subscription in _serviceSubscriptions) {
+      await subscription.cancel();
+    }
+    await _recorderSubscription?.cancel();
+    await _recorder?.dispose();
+    await _serviceSnapshots.close();
     await _events.close();
   }
 
-  Future<Position> getCurrentPosition() async {
-    var permission = await Permission.locationWhenInUse.status;
-    if (!permission.isGranted) {
-      permission = await Permission.locationWhenInUse.request();
-    }
-    if (!permission.isGranted) {
-      final message = permission.isPermanentlyDenied || permission.isRestricted
-          ? 'A localização está bloqueada nas configurações do aparelho. Ative-a para o Mapas JW.'
-          : 'Permita o acesso à localização durante o uso para encontrar sua posição no mapa.';
-      throw StateError(message);
-    }
+  // --- localização ---
 
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      throw StateError('Ative a localização do aparelho e tente novamente.');
-    }
+  /// Posição atual (rápida e boa). Falha com [LocationFailure], que traz o
+  /// problema que a tela pode resolver.
+  Future<Position> getCurrentPosition() => _currentPosition.get();
 
-    try {
-      return await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 25),
-        ),
-      );
-    } on TimeoutException {
-      throw StateError(
-        'Ainda não foi possível obter uma posição precisa. Vá para um local aberto e tente novamente.',
-      );
-    } on PermissionDeniedException {
-      throw StateError(
-        'A localização foi negada. Ative a permissão do Mapas JW nas configurações do aparelho.',
-      );
-    }
-  }
+  /// Pede o que falta para gravar. Devolve o problema (ou `none`).
+  Future<LocationIssue> ensureAccess({bool precise = true}) =>
+      _access.ensure(precise: precise);
 
+  /// Compatível com a tela antiga: texto do problema, ou `null` se está tudo certo.
   Future<String?> requestPermissions() async {
-    final foreground = await Permission.locationWhenInUse.request();
-    if (!foreground.isGranted) {
-      return 'A localização durante o uso é necessária para registrar o trajeto.';
-    }
-
-    final background = await Permission.locationAlways.request();
-    if (!background.isGranted) {
-      return 'Permita o acesso à localização em segundo plano para continuar registrando com a tela bloqueada.';
-    }
-
-    if (Platform.isAndroid) {
-      final notification = await Permission.notification.request();
-      if (!notification.isGranted) {
-        return 'Permita a notificação para que o Android mostre quando um trajeto estiver sendo registrado.';
-      }
-    }
-
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      return 'Ative os serviços de localização do aparelho e tente novamente.';
-    }
-
-    return null;
+    final issue = await ensureAccess();
+    return issue == LocationIssue.none ? null : issue.message;
   }
+
+  // --- gravação ---
 
   Future<void> start({
     required String token,
@@ -164,479 +247,340 @@ class RouteTrackingService {
         'Informe um cartão ou habilite a associação automática.',
       );
     }
-
-    final session = <String, Object?>{
-      'token': token,
-      'user_id': userId,
-      'congregation_id': congregationId,
-      'territory_id': territoryId,
-      'street_card_id': streetCardId,
-      'automatic_matching': automaticMatching,
-      'test_mode': testMode,
-    };
-
-    await _store.clearForOtherUsers(userId);
-
-    if (Platform.isAndroid) {
-      if (await _service.isRunning()) {
-        _service.invoke('stop_tracking', {'flush_pending': false});
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-      }
-
-      final started = await _service.startService();
-      if (!started) throw StateError('O serviço de localização não iniciou.');
-      _service.invoke('start_tracking', session);
-      return;
-    }
-
-    _iosSession = session;
-    _events.add(
-      RouteTrackingEvent(
-        active: true,
+    if (_starting) throw StateError('O trajeto já está sendo preparado.');
+    _starting = true;
+    try {
+      final session = RouteSession(
+        userId: userId,
+        congregationId: congregationId,
         territoryId: territoryId,
         streetCardId: streetCardId,
-        isTest: testMode,
-        message: _trackingMessage(automaticMatching, testMode),
-      ),
-    );
-    _iosPositionSubscription =
-        Geolocator.getPositionStream(
-          locationSettings: AppleSettings(
-            accuracy: LocationAccuracy.high,
-            activityType: ActivityType.fitness,
-            distanceFilter: 8,
-            pauseLocationUpdatesAutomatically: false,
-            showBackgroundLocationIndicator: true,
-            allowBackgroundLocationUpdates: true,
-          ),
-        ).listen(
-          _recordIosPosition,
-          onError: (Object error) {
-            unawaited(
-              stop(
-                flushPending: false,
-                message: MobileApi.messageForError(error),
-              ),
-            );
-          },
-        );
-    _iosFlushTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      unawaited(_flushIosQueue());
-    });
+        automaticMatching: automaticMatching,
+        testMode: testMode,
+        startedAt: _now(),
+      );
+      _memoryToken = token;
+      if (_isAndroid) {
+        await _startAndroid(session, token, resume: false);
+      } else {
+        await _startApple(session, resume: false);
+      }
+    } finally {
+      _starting = false;
+    }
   }
 
   Future<void> stop({bool flushPending = true, String? message}) async {
-    if (Platform.isAndroid) {
-      if (await _service.isRunning()) {
+    if (_isAndroid) {
+      if (await _isServiceRunning()) {
         _service.invoke('stop_tracking', {
           'flush_pending': flushPending,
           ...?(message == null ? null : {'message': message}),
         });
+      } else if (_snapshot.isRunning) {
+        _apply(
+          RouteSnapshot(
+            message: message ?? 'Trajeto encerrado.',
+            session: _snapshot.session,
+          ),
+        );
       }
       return;
     }
-
-    _iosFlushTimer?.cancel();
-    _iosFlushTimer = null;
-    await _iosPositionSubscription?.cancel();
-    _iosPositionSubscription = null;
-    final previousSession = _iosSession;
-    _iosSession = null;
-    var finalMessage = message;
-
-    if (flushPending && previousSession != null) {
-      try {
-        await _uploadPending(previousSession);
-      } on Object catch (error) {
-        finalMessage ??= MobileApi.messageForError(error);
-      }
+    final recorder = _recorder;
+    if (recorder != null && recorder.isRunning) {
+      await recorder.stop(flush: flushPending, message: message);
     }
-
-    _events.add(
-      RouteTrackingEvent(
-        active: false,
-        isTest: previousSession?['test_mode'] as bool?,
-        message: finalMessage ?? 'Trajeto encerrado.',
-      ),
-    );
+    _memoryToken = null;
   }
 
+  Future<void> pause() async {
+    if (_isAndroid) {
+      _service.invoke('pause_tracking');
+    } else {
+      await _recorder?.pause();
+    }
+  }
+
+  Future<void> resume() async {
+    if (_isAndroid) {
+      _service.invoke('resume_tracking');
+    } else {
+      await _recorder?.resume();
+    }
+  }
+
+  /// Trilha da sessão para desenhar no mapa.
+  Future<List<LatLng>> track() async => [
+    for (final point in await _store.loadTrail()) LatLng(point[0], point[1]),
+  ];
+
+  Future<int> pendingCount(int userId) => _store.count(userId: userId);
+
+  /// Pede o retrato atual (o serviço do Android responde por mensagem).
   Future<void> requestCurrentStatus() async {
-    if (Platform.isAndroid && await _service.isRunning()) {
+    if (_isAndroid && await _isServiceRunning()) {
       _service.invoke('route_status_request');
     }
   }
 
-  Future<void> _recordIosPosition(Position position) async {
-    final session = _iosSession;
-    if (session == null || position.accuracy > 80) return;
-
-    await _store.insert(_pointFor(position, session));
-    _events.add(
-      RouteTrackingEvent(
-        latitude: position.latitude,
-        longitude: position.longitude,
-        accuracy: position.accuracy,
-        pendingCount: await _queueCount(session),
-      ),
+  /// Procura um trajeto que ficou pela metade (app fechado, serviço morto).
+  /// Se achar, avisa por evento `interrupted: true` e devolve o retrato.
+  Future<RouteSnapshot?> restore({required int userId}) async {
+    if (_snapshot.isRunning || (_recorder?.isRunning ?? false)) return null;
+    if (_isAndroid && await _isServiceRunning()) {
+      _service.invoke('route_status_request');
+      return null;
+    }
+    final saved = await _store.loadSession();
+    final session = RouteSession.fromJson(saved);
+    if (saved == null || session == null) return null;
+    if (session.userId != userId) {
+      // Sessão de outra conta: some, mas os pontos ficam na fila dela.
+      await _store.clearSession();
+      await _store.clearTrail();
+      return null;
+    }
+    final interrupted = RouteSnapshot(
+      session: session,
+      meters: (saved['meters'] as num?)?.toDouble() ?? 0,
+      activeSeconds: ((saved['active_ms'] as num?)?.toInt() ?? 0) ~/ 1000,
+      points: (saved['points'] as num?)?.toInt() ?? 0,
+      pending: await _store.count(userId: userId),
+      message: 'O trajeto foi interrompido. Quer continuar de onde parou?',
     );
-    await _flushIosQueue();
+    _snapshot = interrupted;
+    _emit(interrupted: true);
+    return interrupted;
   }
 
-  Future<void> _flushIosQueue() async {
-    final session = _iosSession;
-    if (session == null || _iosFlushInProgress) return;
-
-    _iosFlushInProgress = true;
-    try {
-      await _uploadPending(session);
-      _events.add(RouteTrackingEvent(pendingCount: await _queueCount(session)));
-    } on Object catch (error) {
-      _events.add(
-        RouteTrackingEvent(message: MobileApi.messageForError(error)),
-      );
-      final statusCode = error is DioException
-          ? error.response?.statusCode
-          : null;
-      if ([401, 403, 409].contains(statusCode)) {
-        await stop(
-          flushPending: false,
-          message: MobileApi.messageForError(error),
-        );
-      }
-    } finally {
-      _iosFlushInProgress = false;
+  Future<void> continueInterrupted({required String token}) async {
+    final saved = await _store.loadSession();
+    final session = RouteSession.fromJson(saved);
+    if (session == null) throw StateError('Não há trajeto para continuar.');
+    _memoryToken = token;
+    if (_isAndroid) {
+      await _startAndroid(session, token, resume: true);
+    } else {
+      await _startApple(session, resume: true);
     }
   }
 
-  Future<void> _uploadPending(Map<String, Object?> session) async {
-    await _uploadPendingForSession(_api, _store, session);
+  /// Encerra o trajeto interrompido: tenta enviar os pontos e limpa a sessão.
+  Future<void> finishInterrupted({String? token}) async {
+    final session = RouteSession.fromJson(await _store.loadSession());
+    if (session != null) {
+      await flushPending(userId: session.userId, token: token);
+    }
+    await _store.clearSession();
+    await _store.clearTrail();
+    _snapshot = const RouteSnapshot(message: 'Trajeto encerrado.');
+    _emit(interrupted: false);
   }
 
-  Future<int> _queueCount(Map<String, Object?> session) => _store.count(
-    userId: session['user_id']! as int,
-    congregationId: session['congregation_id']! as int,
-  );
-
-  void _onServiceStatus(Map<String, dynamic>? data) {
-    if (data == null) return;
-    _events.add(
-      RouteTrackingEvent(
-        active: data['active'] as bool?,
-        territoryId: data['territory_id'] as int?,
-        streetCardId: data['street_card_id'] as int?,
-        isTest: data['test_mode'] as bool?,
-        message: data['message'] as String?,
-      ),
+  /// Envia a fila inteira do usuário (todos os cartões e trajetos antigos),
+  /// com tempo máximo. O que não for enviado continua guardado.
+  Future<UploadReport> flushPending({
+    required int userId,
+    String? token,
+    Duration limit = const Duration(seconds: 10),
+  }) async {
+    final uploader = RouteUploader(
+      api: _api,
+      store: _store,
+      readToken: () async => token ?? await _readToken(),
     );
-  }
-
-  void _onServicePosition(Map<String, dynamic>? data) {
-    if (data == null) return;
-    _events.add(
-      RouteTrackingEvent(
-        latitude: (data['latitude'] as num?)?.toDouble(),
-        longitude: (data['longitude'] as num?)?.toDouble(),
-        accuracy: (data['accuracy'] as num?)?.toDouble(),
-        pendingCount: data['pending_count'] as int?,
-      ),
-    );
-  }
-
-  void _onServiceQueue(Map<String, dynamic>? data) {
-    if (data == null) return;
-    _events.add(
-      RouteTrackingEvent(pendingCount: data['pending_count'] as int?),
-    );
-  }
-
-  void _onServiceProblem(Map<String, dynamic>? data) {
-    if (data == null) return;
-    _events.add(
-      RouteTrackingEvent(
-        active: data['active'] as bool?,
-        territoryId: data['territory_id'] as int?,
-        streetCardId: data['street_card_id'] as int?,
-        isTest: data['test_mode'] as bool?,
-        message: data['message'] as String?,
-      ),
-    );
-  }
-
-  static Map<String, Object?> _pointFor(
-    Position position,
-    Map<String, Object?> session,
-  ) => {
-    'client_id': _newUuid(),
-    'user_id': session['user_id'] as int,
-    'congregation_id': session['congregation_id'] as int,
-    'territory_id': (session['territory_id'] as int?) ?? 0,
-    'street_card_id': session['street_card_id'] as int?,
-    'latitude': position.latitude,
-    'longitude': position.longitude,
-    'accuracy': position.accuracy,
-    'recorded_at': position.timestamp.toUtc().millisecondsSinceEpoch ~/ 1000,
-    'is_test': session['test_mode'] == true ? 1 : 0,
-  };
-
-  static Map<String, Object?> _apiPoint(Map<String, Object?> point) => {
-    'client_id': point['client_id'],
-    'latitude': point['latitude'],
-    'longitude': point['longitude'],
-    'accuracy': point['accuracy'],
-    'recorded_at': point['recorded_at'],
-    'test_mode': point['is_test'] == 1 || point['is_test'] == true,
-  };
-
-  static List<String> _acknowledgedIds(Map<String, dynamic> response) => [
-    ...(response['accepted_client_ids'] as List? ?? const []).cast<String>(),
-    ...(response['discarded_client_ids'] as List? ?? const []).cast<String>(),
-  ];
-
-  static String _newUuid() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    final hex = bytes
-        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-        .join();
-    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-'
-        '${hex.substring(16, 20)}-${hex.substring(20)}';
-  }
-}
-
-String _trackingMessage(bool automaticMatching, bool testMode) {
-  if (testMode) return 'Trajeto de teste em registro.';
-  if (automaticMatching) {
-    return 'Trajeto em registro. Os cartões serão reconhecidos automaticamente.';
-  }
-
-  return 'Trajeto em registro.';
-}
-
-class _AndroidRouteWorker {
-  _AndroidRouteWorker(this.service);
-
-  final ServiceInstance service;
-  final MobileApi api = MobileApi();
-  final PendingRouteStore store = PendingRouteStore.instance;
-  StreamSubscription<Position>? positions;
-  Timer? flushTimer;
-  Map<String, Object?>? session;
-  bool flushing = false;
-
-  void attach() {
-    service.on('start_tracking').listen((data) {
-      if (data != null) unawaited(start(Map<String, Object?>.from(data)));
-    });
-    service.on('stop_tracking').listen((data) {
-      final flushPending = data?['flush_pending'] != false;
-      unawaited(
-        stop(flushPending: flushPending, message: data?['message'] as String?),
-      );
-    });
-    service.on('route_status_request').listen((_) => publishStatus());
-  }
-
-  Future<void> start(Map<String, Object?> newSession) async {
-    await positions?.cancel();
-    session = newSession;
-    positions =
-        Geolocator.getPositionStream(
-          locationSettings: AndroidSettings(
-            accuracy: LocationAccuracy.high,
-            distanceFilter: 8,
-            intervalDuration: const Duration(seconds: 10),
+    try {
+      return await uploader.run(userId: userId).timeout(limit);
+    } on TimeoutException {
+      return UploadReport()
+        ..failures.add(
+          const UploadFailure(
+            UploadFailureKind.network,
+            'Sem conexão. Os pontos continuam guardados no aparelho.',
           ),
-        ).listen(
-          record,
-          onError: (Object error) {
-            unawaited(
-              stop(
-                flushPending: false,
-                message: MobileApi.messageForError(error),
-              ),
-            );
-          },
         );
-    flushTimer?.cancel();
-    flushTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      unawaited(flush());
-    });
-    publishStatus();
+    }
   }
 
-  Future<void> record(Position position) async {
-    final activeSession = session;
-    if (activeSession == null || position.accuracy > 80) return;
-
-    await store.insert(RouteTrackingService._pointFor(position, activeSession));
-    service.invoke('route_position', {
-      'latitude': position.latitude,
-      'longitude': position.longitude,
-      'accuracy': position.accuracy,
-      'pending_count': await queueCount(activeSession),
-    });
-    await flush();
+  /// Chamado quando o app volta para a tela ou a conexão pode ter voltado.
+  Future<void> nudge() async {
+    if (_isAndroid) {
+      if (await _isServiceRunning()) _service.invoke('flush_now');
+    } else {
+      await _recorder?.nudge();
+    }
   }
 
-  Future<void> flush() async {
-    final activeSession = session;
-    if (activeSession == null || flushing) return;
-    flushing = true;
+  // --- internos: Android ---
+
+  Future<bool> _isServiceRunning() async {
+    try {
+      return await _service.isRunning().timeout(const Duration(seconds: 3));
+    } on Object {
+      return false;
+    }
+  }
+
+  void _listenToService() {
+    try {
+      _serviceSubscriptions.add(
+        _service.on('route_snapshot').listen((data) {
+          if (data == null) return;
+          final next = RouteSnapshot.fromJson(data);
+          _serviceSnapshots.add(next);
+          _apply(next);
+        }),
+      );
+    } on Object {
+      // Plugin indisponível (ex.: testes sem serviço).
+    }
+  }
+
+  Future<void> _startAndroid(
+    RouteSession session,
+    String token, {
+    required bool resume,
+  }) async {
+    // Um serviço antigo ainda vivo apagaria a sessão nova ao encerrar.
+    if (await _isServiceRunning()) {
+      _service.invoke('stop_tracking', {'flush_pending': false});
+      final deadline = _now().add(const Duration(seconds: 4));
+      while (await _isServiceRunning() && _now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+
+    // A sessão vai para o banco ANTES de o serviço subir: ele a lê ao nascer.
+    final saved = resume ? await _store.loadSession() : null;
+    final stored = resume && saved != null
+        ? {...saved, 'started_at': saved['started_at']}
+        : {
+            ...session.toJson(),
+            'state': 'active',
+            'meters': 0.0,
+            'points': 0,
+            'active_ms': 0,
+          };
+    if (!resume) await _store.clearTrail();
+    await _store.saveSession(stored);
+    final startedAt = (stored['started_at'] as num?)?.toInt();
+
+    final confirmed = Completer<void>();
+    final subscription = _serviceSnapshots.stream.listen((snapshot) {
+      if (snapshot.isRunning &&
+          snapshot.session?.startedAt.millisecondsSinceEpoch == startedAt &&
+          !confirmed.isCompleted) {
+        confirmed.complete();
+      }
+    });
+
+    Future<void> undo() async {
+      await _store.clearSession();
+      if (!resume) await _store.clearTrail();
+      try {
+        _service.invoke('stop_tracking', {'flush_pending': false});
+      } on Object {
+        // Serviço já fora do ar.
+      }
+    }
 
     try {
-      await uploadPending(activeSession);
-      service.invoke('route_queue', {
-        'pending_count': await queueCount(activeSession),
-      });
-    } on Object catch (error) {
-      final statusCode = error is DioException
-          ? error.response?.statusCode
-          : null;
-      if ([401, 403, 409].contains(statusCode)) {
-        await stop(
-          flushPending: false,
-          message: MobileApi.messageForError(error),
+      bool started;
+      try {
+        started = await _service.startService().timeout(
+          const Duration(seconds: 10),
         );
-      } else {
-        service.invoke('route_problem', {
-          'active': true,
-          'territory_id': activeSession['territory_id'],
-          'street_card_id': activeSession['street_card_id'],
-          'message': MobileApi.messageForError(error),
-        });
+      } on Object {
+        started = false;
+      }
+      if (!started) {
+        await undo();
+        throw StateError(
+          'O Android não deixou o registro começar. Confira a permissão de localização e tente de novo.',
+        );
+      }
+
+      // A mensagem pode se perder se o serviço ainda não escuta: repete até
+      // ele confirmar (ou até o prazo).
+      final deadline = _now().add(startConfirmTimeout);
+      while (!confirmed.isCompleted && _now().isBefore(deadline)) {
+        _service.invoke('start_tracking', {'token': token});
+        _service.invoke('route_status_request');
+        await Future.any([
+          confirmed.future,
+          Future<void>.delayed(startPollEvery),
+        ]);
+      }
+      if (!confirmed.isCompleted) {
+        await undo();
+        throw StateError(
+          'O registro do trajeto não começou. Feche e abra o aplicativo e tente de novo.',
+        );
       }
     } finally {
-      flushing = false;
+      await subscription.cancel();
     }
   }
 
-  Future<void> uploadPending(Map<String, Object?> activeSession) async {
-    await _uploadPendingForSession(api, store, activeSession);
-  }
+  // --- internos: iPhone ---
 
-  Future<int> queueCount(Map<String, Object?> activeSession) => store.count(
-    userId: activeSession['user_id']! as int,
-    congregationId: activeSession['congregation_id']! as int,
-  );
-
-  void publishStatus() {
-    final automaticMatching = session?['automatic_matching'] == true;
-    final testMode = session?['test_mode'] == true;
-
-    service.invoke('route_status', {
-      'active': session != null,
-      'territory_id': session?['territory_id'],
-      'street_card_id': session?['street_card_id'],
-      'test_mode': testMode,
-      'message': session == null
-          ? 'Nenhum trajeto ativo.'
-          : _trackingMessage(automaticMatching, testMode),
-    });
-  }
-
-  Future<void> stop({bool flushPending = true, String? message}) async {
-    flushTimer?.cancel();
-    flushTimer = null;
-    await positions?.cancel();
-    positions = null;
-    final previousSession = session;
-    session = null;
-
-    var finalMessage = message;
-    if (flushPending && previousSession != null) {
-      try {
-        await uploadPending(previousSession);
-      } on Object catch (error) {
-        finalMessage ??= MobileApi.messageForError(error);
-      }
+  Future<void> _startApple(RouteSession session, {required bool resume}) async {
+    var recorder = _recorder;
+    if (recorder == null) {
+      recorder = RouteRecorder(
+        positions: positions ?? () => gpsFixes(apple: true),
+        gpsErrorMessage: gpsLossMessage,
+        store: _store,
+        uploader: RouteUploader(
+          api: _api,
+          store: _store,
+          readToken: _readToken,
+        ),
+        now: _now,
+      );
+      _recorder = recorder;
+      _recorderSubscription = recorder.snapshots.listen(_apply);
     }
-
-    service.invoke('route_status', {
-      'active': false,
-      'territory_id': previousSession?['territory_id'],
-      'street_card_id': previousSession?['street_card_id'],
-      'test_mode': previousSession?['test_mode'] == true,
-      'message': finalMessage ?? 'Trajeto encerrado.',
-    });
-    await service.stopSelf();
-  }
-}
-
-Future<void> _uploadPendingForSession(
-  MobileApi api,
-  PendingRouteStore store,
-  Map<String, Object?> session,
-) async {
-  if (session['automatic_matching'] == true) {
-    await _uploadPendingQueue(
-      api,
-      store,
-      session,
-      null,
-      automaticMatching: true,
-    );
-    return;
+    if (recorder.isRunning) {
+      throw StateError('Já existe um trajeto em registro.');
+    }
+    if (!resume) await _store.clearTrail();
+    await recorder.start(session, resumeSaved: resume);
+    _snapshot = recorder.snapshot;
   }
 
-  final streetCardId = session['street_card_id'] as int?;
-  if (streetCardId != null) {
-    await _uploadPendingQueue(api, store, session, streetCardId);
+  Future<String?> _readToken() async {
+    final override = _readTokenOverride;
+    if (override != null) return await override() ?? _memoryToken;
+    return await readStoredAccessToken() ?? _memoryToken;
   }
 
-  // Flush points queued by pre-street-card app versions through the legacy
-  // territory endpoint. Never attach those old points to an arbitrary card.
-  await _uploadPendingQueue(api, store, session, null);
-}
+  // --- eventos ---
 
-Future<void> _uploadPendingQueue(
-  MobileApi api,
-  PendingRouteStore store,
-  Map<String, Object?> session,
-  int? streetCardId, {
-  bool automaticMatching = false,
-}) async {
-  final territoryId = (session['territory_id'] as int?) ?? 0;
-  final points = await store.pending(
-    userId: session['user_id']! as int,
-    congregationId: session['congregation_id']! as int,
-    territoryId: territoryId,
-    streetCardId: streetCardId,
-  );
-  if (points.isEmpty) return;
+  void _apply(RouteSnapshot next) {
+    _snapshot = next;
+    _emit();
+  }
 
-  for (final isTest in [false, true]) {
-    final modePoints = points
-        .where((point) => (point['is_test'] == 1) == isTest)
-        .toList(growable: false);
-    if (modePoints.isEmpty) continue;
-
-    final apiPoints = modePoints
-        .map(RouteTrackingService._apiPoint)
-        .toList(growable: false);
-    final response = automaticMatching
-        ? await api.uploadAutomaticRoutePoints(
-            token: session['token']! as String,
-            congregationId: session['congregation_id']! as int,
-            points: apiPoints,
-          )
-        : streetCardId == null
-        ? await api.uploadRoutePoints(
-            token: session['token']! as String,
-            congregationId: session['congregation_id']! as int,
-            territoryId: territoryId,
-            points: apiPoints,
-          )
-        : await api.uploadStreetCardRoutePoints(
-            token: session['token']! as String,
-            congregationId: session['congregation_id']! as int,
-            streetCardId: streetCardId,
-            points: apiPoints,
-          );
-    await store.deleteClientIds(
-      RouteTrackingService._acknowledgedIds(response),
+  void _emit({bool? interrupted}) {
+    if (_events.isClosed) return;
+    final snapshot = _snapshot;
+    final session = snapshot.session;
+    _events.add(
+      RouteTrackingEvent(
+        active: interrupted == true ? false : snapshot.isRunning,
+        latitude: snapshot.latitude,
+        longitude: snapshot.longitude,
+        accuracy: snapshot.accuracy,
+        pendingCount: snapshot.pending,
+        message: snapshot.message,
+        territoryId: session?.territoryId,
+        streetCardId: session?.streetCardId,
+        isTest: session?.testMode,
+        snapshot: snapshot,
+        interrupted: interrupted,
+      ),
     );
   }
 }

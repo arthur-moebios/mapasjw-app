@@ -1,3 +1,7 @@
+import 'package:cartas/location/current_position.dart';
+import 'package:cartas/location/location_access.dart';
+import 'package:cartas/location/my_location.dart';
+import 'package:cartas/location/ui/app_map.dart';
 import 'package:cartas/models/field_public_view.dart';
 import 'package:cartas/screens/field_public_view_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
@@ -5,6 +9,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_geolocator.dart';
 
 // Só nomes e endereços fictícios: o espelho deste app é público.
 
@@ -53,11 +59,23 @@ class _Fake extends MobileAppController {
       MobileAppState(canViewFieldView: true, selectedCongregationId: 12);
 
   @override
+  Future<void> ensureMapsConfigured() async {}
+
+  @override
   Future<FieldPublicView> loadFieldPublicView() async {
     if (error != null) throw error!;
     return FieldPublicView.fromJson(json!);
   }
 }
+
+final _geo = FakeGeolocator();
+final _access = LocationAccess(
+  geolocator: _geo,
+  isIOS: false,
+  isAndroid: false,
+  checkTimeout: const Duration(milliseconds: 80),
+  requestTimeout: const Duration(milliseconds: 150),
+);
 
 Future<void> _pump(WidgetTester tester, _Fake fake) async {
   tester.view.physicalSize = const Size(430, 2400);
@@ -67,8 +85,19 @@ Future<void> _pump(WidgetTester tester, _Fake fake) async {
   await tester.pumpWidget(
     ProviderScope(
       key: UniqueKey(),
-      overrides: [mobileAppControllerProvider.overrideWith(() => fake)],
+      overrides: [
+        mobileAppControllerProvider.overrideWith(() => fake),
+        locationAccessProvider.overrideWithValue(_access),
+        currentPositionProvider.overrideWithValue(
+          CurrentPosition(access: _access, geolocator: _geo),
+        ),
+      ],
       child: MaterialApp(
+        // Sem animações: o esqueleto do mapa pulsa para sempre e travaria o settle.
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
         home: Consumer(
           builder: (context, ref, child) => ref
               .watch(mobileAppControllerProvider)
@@ -106,7 +135,7 @@ void main() {
       expect(featured.note, 'Levar água');
       expect(featured.latitude, -22.5);
       expect(featured.cancelled, isFalse);
-      expect(featured.dateLabel, 'quarta-feira, 2 de dezembro de 2026');
+      expect(featured.dateLabel, 'Quarta-feira, 2 de dezembro de 2026');
       // A saída em destaque não se repete na lista.
       expect(view.others.map((o) => o.id), [302]);
     });
@@ -140,7 +169,10 @@ void main() {
 
     test('mapa: link do servidor, senão coordenadas, senão nada', () {
       final withLink = FieldPublicOuting.fromJson(_outing(1, '2026-12-02'));
-      expect(withLink.mapUri.toString(), 'https://www.google.com/maps?q=-22.5,-43.1');
+      expect(
+        withLink.mapUri.toString(),
+        'https://www.google.com/maps?q=-22.5,-43.1',
+      );
 
       final coordsOnly = FieldPublicOuting.fromJson(
         _outing(1, '2026-12-02', link: null),
@@ -165,7 +197,10 @@ void main() {
         isFalse,
       );
       expect(
-        usesFieldPublicView(canViewFieldView: false, canViewFieldOutings: false),
+        usesFieldPublicView(
+          canViewFieldView: false,
+          canViewFieldOutings: false,
+        ),
         isFalse,
       );
       expect(const MobileAppState().canViewFieldView, isFalse);
@@ -186,16 +221,16 @@ void main() {
         tester,
         _Fake(
           _view(
-            featured: _outing(301, '2026-12-02'),
+            featured: _outing(301, '2026-12-02', withMap: false),
             upcoming: [
-              _outing(301, '2026-12-02'),
+              _outing(301, '2026-12-02', withMap: false),
               _outing(302, '2026-12-09', time: '08:30', cancelled: true),
             ],
           ),
         ),
       );
 
-      expect(find.text('quarta-feira, 2 de dezembro de 2026'), findsOneWidget);
+      expect(find.text('Quarta-feira, 2 de dezembro de 2026'), findsOneWidget);
       expect(find.text('09:00'), findsOneWidget);
       expect(find.text('Rua das Flores, 100'), findsOneWidget);
       expect(find.text('Ref.: Praça Fictícia'), findsOneWidget);
@@ -204,13 +239,35 @@ void main() {
       expect(find.text('Todos os grupos'), findsOneWidget);
       expect(find.text('Levar água'), findsOneWidget);
       expect(find.text('Próxima saída'), findsNothing);
-      expect(find.text('Próximas saídas'), findsOneWidget);
+      expect(find.text('PRÓXIMAS SAÍDAS'), findsOneWidget);
       // A saída cancelada da lista leva o selo, sem botão de mapa.
       expect(find.text('Cancelada'), findsOneWidget);
 
-      await tester.tap(find.text('Abrir no mapa'));
+      await tester.tap(find.text('Como chegar'));
       await tester.pump();
-      expect(launched.single.toString(), 'https://www.google.com/maps?q=-22.5,-43.1');
+      expect(
+        launched.single.toString(),
+        'https://www.google.com/maps?q=-22.5,-43.1',
+      );
+    });
+
+    testWidgets('com posição mostra o mapa pequeno e o Como chegar', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _Fake(
+          _view(
+            featured: _outing(301, '2026-12-02'),
+            upcoming: [_outing(302, '2026-12-09')],
+          ),
+        ),
+      );
+
+      expect(find.byType(AppMap), findsOneWidget);
+      // Destaque e saída da lista levam "Como chegar".
+      expect(find.text('Como chegar'), findsOneWidget);
+      expect(find.byTooltip('Como chegar'), findsOneWidget);
     });
 
     testWidgets('cancelada em destaque leva o selo e some o botão de mapa', (
@@ -222,7 +279,7 @@ void main() {
       );
 
       expect(find.text('Cancelada'), findsOneWidget);
-      expect(find.text('Abrir no mapa'), findsNothing);
+      expect(find.text('Como chegar'), findsNothing);
     });
 
     testWidgets('upcoming_notice mostra o aviso Próxima saída', (tester) async {
@@ -232,7 +289,7 @@ void main() {
       );
 
       expect(find.text('Próxima saída'), findsOneWidget);
-      expect(find.text('quarta-feira, 16 de dezembro de 2026'), findsOneWidget);
+      expect(find.text('Quarta-feira, 16 de dezembro de 2026'), findsOneWidget);
     });
 
     testWidgets('sem saída mostra o estado vazio', (tester) async {
@@ -242,10 +299,12 @@ void main() {
         find.text('Nenhuma saída marcada para esta semana'),
         findsOneWidget,
       );
-      expect(find.text('Abrir no mapa'), findsNothing);
+      expect(find.text('Como chegar'), findsNothing);
     });
 
-    testWidgets('erro 403 mostra a mensagem e tentar novamente', (tester) async {
+    testWidgets('erro 403 mostra a mensagem e tentar novamente', (
+      tester,
+    ) async {
       final request = RequestOptions(path: '/mobile/field-outings/public-view');
       await _pump(
         tester,
@@ -262,9 +321,8 @@ void main() {
         ),
       );
 
-      expect(find.text('Não foi possível carregar'), findsOneWidget);
       expect(find.text('Você não tem acesso ao campo.'), findsOneWidget);
-      expect(find.text('Tentar novamente'), findsOneWidget);
+      expect(find.text('Tentar de novo'), findsOneWidget);
     });
   });
 }

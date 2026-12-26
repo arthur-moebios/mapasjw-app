@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
   private var configuredGoogleMapsAPIKey: String?
   private var pendingMapImportResult: FlutterResult?
+  private let photoAndQrChannel = PhotoAndQrChannel()
   private let maximumMapFileBytes = 20 * 1024 * 1024
 
   private func activeWindowRootViewController() -> UIViewController? {
@@ -67,16 +68,10 @@ import UniformTypeIdentifiers
         return
       }
 
-      if let configuredKey = self.configuredGoogleMapsAPIKey {
-        if configuredKey == mapsApiKey {
-          result(true)
-        } else {
-          result(FlutterError(
-            code: "maps_key_conflict",
-            message: "A chave de mapas já foi configurada para outra congregação.",
-            details: nil
-          ))
-        }
+      // O SDK só aceita uma chave por execução. Já configurado é sucesso:
+      // o mapa abre com a chave que valeu primeiro (a conta é a mesma).
+      if self.configuredGoogleMapsAPIKey != nil {
+        result(true)
         return
       }
 
@@ -92,6 +87,14 @@ import UniformTypeIdentifiers
       self.configuredGoogleMapsAPIKey = mapsApiKey
       result(true)
     }
+
+    photoAndQrChannel.register(
+      messenger: engineBridge.applicationRegistrar.messenger(),
+      presenter: { [weak self] in
+        guard let self, let root = self.activeWindowRootViewController() else { return nil }
+        return self.topMostViewController(from: root)
+      }
+    )
 
     let shareChannel = FlutterMethodChannel(
       name: "br.com.mapasjw.cartas/share",

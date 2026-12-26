@@ -49,7 +49,12 @@ Map<String, dynamic> _calendar({bool withField = true}) => {
       'open_slots': 0,
       'shifts': [
         _shift('a', 'Bia Exemplo', womenOnly: withField ? 2 : null),
-        _shift('b', 'Caio Exemplo', womenOnly: withField ? 0 : null, start: '12:00'),
+        _shift(
+          'b',
+          'Caio Exemplo',
+          womenOnly: withField ? 0 : null,
+          start: '12:00',
+        ),
         _shift('c', 'Joana', womenOnly: withField ? 1 : null, start: '15:00'),
       ],
     },
@@ -115,10 +120,29 @@ Future<void> _pump(WidgetTester tester, _Fake fake) async {
 
 void main() {
   group('modelo', () {
+    test('assento vazio (nome nulo) não vira "Sem nome"', () {
+      String names(List<String?> people) => shiftNames(
+        CartShift.fromJson({
+          ..._shift('x', ''),
+          'people': [
+            for (final name in people) {'first_name': name},
+          ],
+        }),
+      );
+      expect(names(['Bia', null]), 'Bia');
+      expect(names([null, null]), '');
+    });
+
     test('women_only ausente (servidor antigo) vale 0', () {
       expect(CartShift.fromJson(const {'key': 'x'}).womenOnly, 0);
-      expect(CartShift.fromJson(const {'key': 'x', 'women_only': null}).womenOnly, 0);
-      expect(CartShift.fromJson(const {'key': 'x', 'women_only': 2}).womenOnly, 2);
+      expect(
+        CartShift.fromJson(const {'key': 'x', 'women_only': null}).womenOnly,
+        0,
+      );
+      expect(
+        CartShift.fromJson(const {'key': 'x', 'women_only': 2}).womenOnly,
+        2,
+      );
     });
 
     test('selo: sozinha ou N mulheres', () {
@@ -131,7 +155,9 @@ void main() {
       final calendar = CartCalendar.fromJson(_calendar());
       expect(countWomenOnlyShifts(calendar.days), 2);
       expect(
-        countWomenOnlyShifts(CartCalendar.fromJson(_calendar(withField: false)).days),
+        countWomenOnlyShifts(
+          CartCalendar.fromJson(_calendar(withField: false)).days,
+        ),
         0,
       );
     });
@@ -141,8 +167,12 @@ void main() {
       expect(initial.enabled, isFalse);
       expect(initial.onlyThose, isFalse);
 
-      final women = CartShift.fromJson(_shift('a', 'Bia Exemplo', womenOnly: 2));
-      final mixed = CartShift.fromJson(_shift('b', 'Caio Exemplo', womenOnly: 0));
+      final women = CartShift.fromJson(
+        _shift('a', 'Bia Exemplo', womenOnly: 2),
+      );
+      final mixed = CartShift.fromJson(
+        _shift('b', 'Caio Exemplo', womenOnly: 0),
+      );
 
       // Desligada: nada muda, nem com o recorte pedido.
       expect(initial.highlights(women), isFalse);
@@ -172,7 +202,9 @@ void main() {
 
       expect(find.text('Só mulheres'), findsOneWidget);
       expect(
-        tester.widget<Switch>(find.byKey(const ValueKey('women-only-switch'))).value,
+        tester
+            .widget<Switch>(find.byKey(const ValueKey('women-only-switch')))
+            .value,
         isFalse,
       );
       expect(find.text('2 mulheres'), findsNothing);
@@ -193,7 +225,10 @@ void main() {
       expect(fake.saved, [true]);
       expect(find.text('2 mulheres'), findsOneWidget);
       expect(find.text('sozinha'), findsOneWidget);
-      expect(find.text('2 turnos só com mulheres neste período'), findsOneWidget);
+      expect(
+        find.text('2 turnos só com mulheres neste período'),
+        findsOneWidget,
+      );
       expect(find.byIcon(Icons.female_rounded), findsWidgets);
       // Sem recorte, os outros turnos continuam na lista.
       expect(find.text('Caio Exemplo'), findsOneWidget);
@@ -219,7 +254,9 @@ void main() {
       await _pump(tester, _Fake(stored: true));
 
       expect(
-        tester.widget<Switch>(find.byKey(const ValueKey('women-only-switch'))).value,
+        tester
+            .widget<Switch>(find.byKey(const ValueKey('women-only-switch')))
+            .value,
         isTrue,
       );
       expect(find.text('2 mulheres'), findsOneWidget);

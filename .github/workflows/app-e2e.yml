@@ -1,0 +1,90 @@
+name: Mapas JW ponta a ponta (iPhone e Android simulados)
+
+# Prova de verdade o que teste de widget não alcança: GPS em movimento, segundo
+# plano, serviço do Android, mapa nativo e queda da internet. Os dados são
+# fictícios (mobile/e2e/servidor.py) e nada é publicado.
+on:
+  workflow_dispatch:
+    inputs:
+      roteiro:
+        description: Arquivo em integration_test/
+        type: string
+        default: app_test.dart
+  push:
+    branches: ['e2e/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ROTEIRO: integration_test/${{ inputs.roteiro || 'app_test.dart' }}
+
+jobs:
+  ios:
+    name: iPhone simulado
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Dependências
+        working-directory: mobile/flutter
+        run: flutter pub get
+      - name: Compilar, instalar e rodar o roteiro
+        run: bash mobile/e2e/ios.sh "$ROTEIRO" "$RUNNER_TEMP/saida"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-ios
+          path: ${{ runner.temp }}/saida
+          retention-days: 5
+
+  android:
+    name: Android emulado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Liberar a virtualização
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compilar o APK de teste
+        working-directory: mobile/flutter
+        run: |
+          flutter pub get
+          flutter build apk --debug --target-platform android-x64 -t "$ROTEIRO" --dart-define=MAPASJW_API_BASE_URL=http://127.0.0.1:8099/api
+      - name: Rodar o roteiro no emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash mobile/e2e/android.sh "$RUNNER_TEMP/saida"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-android
+          path: ${{ runner.temp }}/saida
+          retention-days: 5

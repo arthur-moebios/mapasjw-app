@@ -5,112 +5,6 @@ import 'apartment_status_wizard.dart';
 import 'publication_citation.dart';
 import '../theme/app_colors.dart';
 
-class MobileDashboardSummary {
-  const MobileDashboardSummary({
-    this.campaignName,
-    this.campaignIsOpen,
-    this.condominiumsCount,
-    this.apartmentsCount,
-    this.deliveredCount,
-    this.workedCount,
-    this.progressPercent,
-    this.letterStatuses = const [],
-    this.territoriesCount,
-    this.availableTerritoriesCount,
-    this.inProgressTerritoriesCount,
-    this.completedTerritoriesCount,
-    this.streetCardsCount,
-    this.streetSegmentsCount,
-    this.streetEntrancesCount,
-    this.generatedAt,
-  });
-
-  final String? campaignName;
-  final bool? campaignIsOpen;
-  final int? condominiumsCount;
-  final int? apartmentsCount;
-  final int? deliveredCount;
-  final int? workedCount;
-  final int? progressPercent;
-  final List<DashboardLetterStatus> letterStatuses;
-  final int? territoriesCount;
-  final int? availableTerritoriesCount;
-  final int? inProgressTerritoriesCount;
-  final int? completedTerritoriesCount;
-  final int? streetCardsCount;
-  final int? streetSegmentsCount;
-  final int? streetEntrancesCount;
-  final DateTime? generatedAt;
-
-  factory MobileDashboardSummary.fromJson(Map<String, dynamic> json) {
-    final statistics = Map<String, dynamic>.from(
-      json['statistics'] as Map? ?? const {},
-    );
-    final letters = statistics['letters'] is Map
-        ? Map<String, dynamic>.from(statistics['letters'] as Map)
-        : const <String, dynamic>{};
-    final campaign = letters['campaign'] is Map
-        ? Map<String, dynamic>.from(letters['campaign'] as Map)
-        : const <String, dynamic>{};
-    final territories = statistics['territories'] is Map
-        ? Map<String, dynamic>.from(statistics['territories'] as Map)
-        : const <String, dynamic>{};
-    final streetCards = statistics['street_cards'] is Map
-        ? Map<String, dynamic>.from(statistics['street_cards'] as Map)
-        : const <String, dynamic>{};
-
-    return MobileDashboardSummary(
-      campaignName: campaign['name'] as String?,
-      campaignIsOpen: campaign['is_open'] as bool?,
-      condominiumsCount: (letters['condominiums_count'] as num?)?.toInt(),
-      apartmentsCount: (letters['apartments_count'] as num?)?.toInt(),
-      deliveredCount: (letters['delivered_count'] as num?)?.toInt(),
-      workedCount: (letters['worked_count'] as num?)?.toInt(),
-      progressPercent: (letters['progress_percent'] as num?)?.toInt(),
-      letterStatuses: (letters['statuses'] as List? ?? const [])
-          .whereType<Map>()
-          .map(
-            (item) =>
-                DashboardLetterStatus.fromJson(Map<String, dynamic>.from(item)),
-          )
-          .toList(growable: false),
-      territoriesCount: (territories['total'] as num?)?.toInt(),
-      availableTerritoriesCount: (territories['available'] as num?)?.toInt(),
-      inProgressTerritoriesCount: (territories['in_progress'] as num?)?.toInt(),
-      completedTerritoriesCount: (territories['completed'] as num?)?.toInt(),
-      streetCardsCount: (streetCards['cards'] as num?)?.toInt(),
-      streetSegmentsCount: (streetCards['streets'] as num?)?.toInt(),
-      streetEntrancesCount: (streetCards['entrances'] as num?)?.toInt(),
-      generatedAt: DateTime.tryParse(json['generated_at'] as String? ?? ''),
-    );
-  }
-}
-
-class DashboardLetterStatus {
-  const DashboardLetterStatus({
-    required this.slug,
-    required this.label,
-    required this.color,
-    required this.count,
-    required this.countsAsDelivered,
-  });
-
-  final String slug;
-  final String label;
-  final Color color;
-  final int count;
-  final bool countsAsDelivered;
-
-  factory DashboardLetterStatus.fromJson(Map<String, dynamic> json) =>
-      DashboardLetterStatus(
-        slug: json['slug'] as String? ?? '',
-        label: json['label'] as String? ?? '',
-        color: _colorFromHex(json['color'] as String?),
-        count: (json['count'] as num?)?.toInt() ?? 0,
-        countsAsDelivered: json['counts_as_delivered'] == true,
-      );
-}
-
 class Congregation {
   const Congregation({
     required this.id,
@@ -412,6 +306,9 @@ class CampaignOption {
   );
 }
 
+/// Situação de um condomínio na campanha (filtros e cores do mapa).
+enum CondominiumSituation { notStarted, inProgress, done, blocked }
+
 class CondominiumSummary {
   const CondominiumSummary({
     required this.id,
@@ -430,7 +327,16 @@ class CondominiumSummary {
     this.assignmentLimited = false,
     this.blocksCount = 0,
     this.floorsCount = 0,
+    this.statusKey,
+    this.locationApproximate = false,
   });
+
+  /// Chave de situação enviada pelo servidor (`bloqueado`, `concluido`,
+  /// `em_andamento`, `nao_iniciado`); null em servidor antigo.
+  final String? statusKey;
+
+  /// A posição é aproximada (marcador tracejado, aviso na folha).
+  final bool locationApproximate;
 
   final int id;
   final String code;
@@ -452,6 +358,40 @@ class CondominiumSummary {
   int get displayedApartmentsCount =>
       visibleApartmentsCount ?? apartmentsCount ?? 0;
 
+  /// Situação do condomínio na campanha atual (mesma regra do mapa do site):
+  /// bloqueado; concluído (100%); em andamento (algo já trabalhado ou
+  /// entregue); senão, não iniciado.
+  CondominiumSituation get situation {
+    switch (statusKey) {
+      case 'bloqueado':
+        return CondominiumSituation.blocked;
+      case 'concluido':
+        return CondominiumSituation.done;
+      case 'em_andamento':
+        return CondominiumSituation.inProgress;
+      case 'nao_iniciado':
+        return CondominiumSituation.notStarted;
+    }
+    if (isBlocked) return CondominiumSituation.blocked;
+    if (displayedApartmentsCount > 0 && progressPercent == 100) {
+      return CondominiumSituation.done;
+    }
+    if (deliveredCount > 0 || (progressPercent ?? 0) > 0) {
+      return CondominiumSituation.inProgress;
+    }
+    return CondominiumSituation.notStarted;
+  }
+
+  /// Posição no mapa; null quando o condomínio não tem localização.
+  LatLng? get position {
+    final lat = latitude;
+    final lng = longitude;
+    if (lat == null || lng == null) return null;
+    if (lat == 0 && lng == 0) return null;
+    if (lat.abs() > 90 || lng.abs() > 180) return null;
+    return LatLng(lat, lng);
+  }
+
   factory CondominiumSummary.fromJson(Map<String, dynamic> json) =>
       CondominiumSummary(
         id: (json['id'] as num).toInt(),
@@ -471,6 +411,10 @@ class CondominiumSummary {
         assignmentLimited: json['assignment_limited'] == true,
         blocksCount: (json['blocks_count'] as num?)?.toInt() ?? 0,
         floorsCount: (json['floors_count'] as num?)?.toInt() ?? 0,
+        statusKey: json['status'] is Map
+            ? (json['status'] as Map)['key'] as String?
+            : null,
+        locationApproximate: json['location_approximate'] == true,
       );
 }
 
@@ -877,7 +821,26 @@ class StreetCardSummary {
     this.originTerritoryId,
     this.originTerritoryCode = '',
     this.originTerritoryName = '',
+    this.statusKey,
+    this.statusLabel,
+    this.meters,
+    this.lastWorkedAt,
+    this.startedAt,
+    this.completedAt,
   });
+
+  /// Situação enviada pelo servidor: `pendente`, `em_andamento`, `concluido`
+  /// ou `inatingivel`. Nula em servidor antigo (situação desconhecida).
+  final String? statusKey;
+  final String? statusLabel;
+
+  /// Extensão do cartão em metros, quando o servidor informa.
+  final int? meters;
+
+  /// Datas AAAA-MM-DD ou nulas.
+  final String? lastWorkedAt;
+  final String? startedAt;
+  final String? completedAt;
 
   final int id;
   final String code;
@@ -954,6 +917,16 @@ class StreetCardSummary {
       originTerritoryId: (json['origin_territory_id'] as num?)?.toInt(),
       originTerritoryCode: json['origin_territory_code'] as String? ?? '',
       originTerritoryName: json['origin_territory_name'] as String? ?? '',
+      statusKey: _nonEmptyString(
+        json['status'] is Map ? (json['status'] as Map)['key'] : null,
+      ),
+      statusLabel: _nonEmptyString(
+        json['status'] is Map ? (json['status'] as Map)['label'] : null,
+      ),
+      meters: (json['meters'] as num?)?.toInt(),
+      lastWorkedAt: _nonEmptyString(json['last_worked_at']),
+      startedAt: _nonEmptyString(json['started_at']),
+      completedAt: _nonEmptyString(json['completed_at']),
     );
   }
 }

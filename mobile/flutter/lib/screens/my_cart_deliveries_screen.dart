@@ -4,9 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/mobile_api.dart';
 import '../models/my_cart_day.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
+import '../ui/ui.dart';
+import 'my_cart_day_screen.dart' show MyCartNotice;
 import 'my_cart_identify_screen.dart' show myCartErrorText;
-import 'native_state_message.dart';
 
 /// Entregas de publicações de um ponto no dia: escolher a publicação, a
 /// quantidade e a observação, e ver (editar/remover) o que já foi registrado.
@@ -73,17 +73,15 @@ class _MyCartDeliveriesScreenState
   }
 
   void _toast(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppToast(context, message);
   }
 
   Future<void> _pickPublication(List<MyCartCatalogItem> catalog) async {
-    final picked = await showModalBottomSheet<MyCartCatalogItem>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _CatalogSheet(catalog: catalog, selected: _selected),
+    final picked = await showAppSheet<MyCartCatalogItem>(
+      context,
+      title: 'Publicação',
+      builder: (context) =>
+          _CatalogSheet(catalog: catalog, selected: _selected),
     );
     if (picked != null && mounted) setState(() => _selected = picked);
   }
@@ -117,10 +115,9 @@ class _MyCartDeliveriesScreenState
   }
 
   Future<void> _edit(MyCartDelivery delivery) async {
-    final result = await showModalBottomSheet<_EditResult>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    final result = await showAppSheet<_EditResult>(
+      context,
+      title: delivery.title,
       builder: (context) => _EditSheet(delivery: delivery),
     );
     if (result == null || !mounted) return;
@@ -141,25 +138,14 @@ class _MyCartDeliveriesScreenState
   }
 
   Future<void> _remove(MyCartDelivery delivery) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remover entrega?'),
-        content: Text('${delivery.quantity} × ${delivery.title}'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remover'),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialog.confirm(
+      context,
+      title: 'Remover entrega?',
+      message: '${delivery.quantity} × ${delivery.title}',
+      confirmLabel: 'Remover',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     try {
       await ref
           .read(mobileAppControllerProvider.notifier)
@@ -176,29 +162,28 @@ class _MyCartDeliveriesScreenState
   Widget build(BuildContext context) {
     final data = _data;
     final title = data?.spot?.name ?? widget.spotName;
-    return Scaffold(
-      appBar: AppBar(title: Text(title.isEmpty ? 'Entregas' : title)),
-      body: SafeArea(top: false, child: _body(data)),
+    return AppPage(
+      title: title.isEmpty ? 'Entregas' : title,
+      body: _body(data),
     );
   }
 
   Widget _body(MyCartPoint? data) {
     if (data == null) {
-      if (_loading) return const Center(child: CircularProgressIndicator());
+      if (_loading) return const AppSkeleton.cards();
       final kind = _error == null
           ? MyCartFailureKind.other
           : MobileApi.myCartFailure(_error!);
       final outOfShift = kind == MyCartFailureKind.outOfShift;
-      return StateMessage(
-        icon: outOfShift ? Icons.schedule_outlined : Icons.cloud_off_outlined,
+      return MyCartNotice(
+        icon: outOfShift ? AppIcons.calendario : AppIcons.nuvemCortada,
         title: outOfShift ? 'Fora do turno' : 'Não foi possível carregar',
         message: myCartErrorText(_error),
         action: outOfShift
             ? null
-            : TextButton.icon(
+            : AppButton.primary(
                 onPressed: () => _load(),
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Tentar novamente'),
+                label: 'Tentar de novo',
               ),
       );
     }
@@ -217,7 +202,7 @@ class _MyCartDeliveriesScreenState
                 for (final shift in data.shifts)
                   AppChip(
                     [?shift.start, ?shift.end].join('–'),
-                    icon: Icons.schedule_outlined,
+                    svgIcon: AppIcons.relogio,
                     tone: shift.inProgress
                         ? AppChipTone.primary
                         : AppChipTone.neutral,
@@ -244,22 +229,14 @@ class _MyCartDeliveriesScreenState
             ],
           ),
           if (data.deliveries.isEmpty)
-            Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 16),
-              decoration: _card(),
-              child: const Column(
-                children: [
-                  Icon(Icons.menu_book_outlined, size: 34, color: AppColors.gray),
-                  SizedBox(height: 8),
-                  Text(
-                    'Nenhuma entrega registrada hoje.',
-                    style: TextStyle(
-                      color: AppColors.ink,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: AppCard(
+                child: AppEmpty(
+                  compact: true,
+                  icon: AppIcons.cartas,
+                  message: 'Nenhuma entrega registrada hoje.',
+                ),
               ),
             )
           else
@@ -284,9 +261,7 @@ class _MyCartDeliveriesScreenState
 
   Widget _form(MyCartPoint data) {
     final selected = _selected;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _card(),
+    return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -302,7 +277,9 @@ class _MyCartDeliveriesScreenState
           InkWell(
             key: const ValueKey('pick-publication'),
             borderRadius: BorderRadius.circular(14),
-            onTap: data.catalog.isEmpty ? null : () => _pickPublication(data.catalog),
+            onTap: data.catalog.isEmpty
+                ? null
+                : () => _pickPublication(data.catalog),
             child: InputDecorator(
               decoration: const InputDecoration(
                 labelText: 'Publicação',
@@ -313,7 +290,7 @@ class _MyCartDeliveriesScreenState
                       data.catalog.isEmpty
                           ? 'Nenhuma publicação disponível'
                           : 'Escolher publicação',
-                      style: const TextStyle(color: AppColors.muted),
+                      style: const TextStyle(color: AppColors.inkWeak),
                     )
                   : Row(
                       children: [
@@ -338,7 +315,7 @@ class _MyCartDeliveriesScreenState
                 child: Text(
                   'Quantidade',
                   style: TextStyle(
-                    color: AppColors.muted,
+                    color: AppColors.inkWeak,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -359,30 +336,18 @@ class _MyCartDeliveriesScreenState
             ),
           ),
           const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: selected == null || _saving ? null : _add,
-            icon: _saving
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.check_rounded),
-            label: const Text('Registrar'),
+          AppButton.primary(
+            expand: true,
+            loading: _saving,
+            onPressed: selected == null ? null : _add,
+            icon: AppIcons.check,
+            label: 'Registrar',
           ),
         ],
       ),
     );
   }
 }
-
-BoxDecoration _card() => BoxDecoration(
-  color: Colors.white,
-  borderRadius: BorderRadius.circular(22),
-  border: Border.all(color: AppColors.border),
-);
 
 /// Menos / quantidade / mais, de 1 a 999.
 class _QuantityStepper extends StatelessWidget {
@@ -472,10 +437,9 @@ class _DeliveryTile extends StatelessWidget {
   final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => AppCard(
     margin: const EdgeInsets.only(top: 10),
     padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-    decoration: _card(),
     child: Row(
       children: [
         _Cover(url: cover),
@@ -494,25 +458,53 @@ class _DeliveryTile extends StatelessWidget {
               if (delivery.note != null)
                 Text(
                   delivery.note!,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                  style: const TextStyle(
+                    color: AppColors.inkWeak,
+                    fontSize: 13,
+                  ),
                 ),
               if (delivery.registeredBy != null)
                 Text(
                   'por ${delivery.registeredBy}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: const TextStyle(
+                    color: AppColors.inkWeak,
+                    fontSize: 12,
+                  ),
                 ),
             ],
           ),
         ),
         AppChip('× ${delivery.quantity}', tone: AppChipTone.primary),
         if (delivery.canEdit)
-          PopupMenuButton<String>(
+          IconButton(
             tooltip: 'Opções',
-            onSelected: (value) => value == 'edit' ? onEdit() : onRemove(),
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'edit', child: Text('Editar')),
-              PopupMenuItem(value: 'remove', child: Text('Remover')),
-            ],
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            onPressed: () => showAppSheet<void>(
+              context,
+              title: delivery.title,
+              builder: (ctx) => AppSheetGroup(
+                children: [
+                  AppSheetItem(
+                    label: 'Editar',
+                    icon: AppIcons.lapis,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onEdit();
+                    },
+                  ),
+                  AppSheetItem(
+                    label: 'Remover',
+                    icon: AppIcons.lixeira,
+                    destructive: true,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onRemove();
+                    },
+                  ),
+                ],
+              ),
+            ),
+            icon: const AppIcon(AppIcons.chevronBaixo, size: 20),
           )
         else
           const SizedBox(width: 10),
@@ -545,56 +537,61 @@ class _CatalogSheetState extends State<_CatalogSheet> {
               (item.code ?? '').toLowerCase().contains(query),
         )
         .toList(growable: false);
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * .7,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'Buscar publicação',
-                    isDense: true,
-                    prefixIcon: Icon(Icons.search_rounded),
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * .6,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: TextField(
+              decoration: const InputDecoration(
+                hintText: 'Buscar publicação',
+                isDense: true,
+                prefixIcon: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: AppIcon(
+                    AppIcons.busca,
+                    size: 20,
+                    color: AppColors.inkWeak,
                   ),
-                  onChanged: (value) => setState(() => _query = value),
                 ),
               ),
-              Expanded(
-                child: items.isEmpty
-                    ? const Center(child: Text('Nenhuma publicação encontrada'))
-                    : ListView.builder(
-                        itemCount: items.length,
-                        itemBuilder: (context, index) {
-                          final item = items[index];
-                          return ListTile(
-                            leading: _Cover(url: item.cover, size: 34),
-                            title: Text(
-                              item.title,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            subtitle: item.code == null ? null : Text(item.code!),
-                            trailing: item.key == widget.selected?.key
-                                ? const Icon(
-                                    Icons.check_circle_rounded,
-                                    color: AppColors.primary,
-                                  )
-                                : null,
-                            onTap: () => Navigator.of(context).pop(item),
-                          );
-                        },
-                      ),
-              ),
-            ],
+              onChanged: (value) => setState(() => _query = value),
+            ),
           ),
-        ),
+          Expanded(
+            child: items.isEmpty
+                ? const AppEmpty(
+                    icon: AppIcons.busca,
+                    message: 'Nenhuma publicação encontrada',
+                  )
+                : ListView(
+                    children: [
+                      AppListCard(
+                        margin: const EdgeInsets.symmetric(horizontal: 16),
+                        children: [
+                          for (final item in items)
+                            AppListRow(
+                              leading: _Cover(url: item.cover, size: 34),
+                              title: item.title,
+                              subtitle: item.code,
+                              showArrow: false,
+                              trailing: item.key == widget.selected?.key
+                                  ? const AppIcon(
+                                      AppIcons.check,
+                                      size: 20,
+                                      color: AppColors.primary,
+                                      strokeWidth: 2.2,
+                                    )
+                                  : null,
+                              onTap: () => Navigator.of(context).pop(item),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -629,59 +626,45 @@ class _EditSheetState extends State<_EditSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        16 + MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            widget.delivery.title,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Quantidade',
-                  style: TextStyle(
-                    color: AppColors.muted,
-                    fontWeight: FontWeight.w700,
-                  ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Quantidade',
+                style: TextStyle(
+                  color: AppColors.inkWeak,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              _QuantityStepper(
-                value: _quantity,
-                onChanged: (value) => setState(() => _quantity = value),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _note,
-            decoration: const InputDecoration(labelText: 'Observação'),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () {
-              final note = _note.text.trim();
-              Navigator.of(context).pop(
-                _EditResult(_quantity, note.isEmpty ? null : note),
-              );
-            },
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
+            ),
+            _QuantityStepper(
+              value: _quantity,
+              onChanged: (value) => setState(() => _quantity = value),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _note,
+          decoration: const InputDecoration(labelText: 'Observação'),
+        ),
+        const SizedBox(height: 16),
+        AppButton.primary(
+          expand: true,
+          onPressed: () {
+            final note = _note.text.trim();
+            Navigator.of(context)
+                .pop(_EditResult(_quantity, note.isEmpty ? null : note));
+          },
+          label: 'Salvar',
+        ),
+      ],
     ),
   );
 }

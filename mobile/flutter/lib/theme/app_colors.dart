@@ -1,33 +1,60 @@
-/// Paleta e peças visuais do app, na mesma linguagem do site (visual novo).
+/// Paleta e peças visuais do app, na mesma linguagem do site (casca nova).
 ///
-/// Situação: preenchido é neutro, "pede ação" é âmbar, vazio é cinza e o
-/// vermelho fica só para erro e ação destrutiva.
+/// Situação: verde = em dia, âmbar = pede ação, vermelho = erro ou ação
+/// destrutiva, azul = informação, cinza = vazio, marca = destaque do app.
 library;
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../ui/app_icon.dart';
 
 class AppColors {
   const AppColors._();
 
+  // Marca e superfícies.
   static const Color primary = Color(0xFF10514F);
-  static const Color background = Color(0xFFF4F6F5);
-  static const Color card = Colors.white;
-  static const Color border = Color(0xFFE2E8E6);
-  static const Color ink = Color(0xFF1B2826);
-  static const Color muted = Color(0xFF5E6E6A);
+  static const Color primaryPressed = Color(0xFF0B3D3B);
+  static const Color background = Color(0xFFF4F6F8);
+  static const Color card = Color(0xFFFFFFFF);
+
+  // Tintas.
+  static const Color ink = Color(0xFF0F1B26);
+  static const Color inkMid = Color(0xFF3B4A5A);
+  static const Color inkWeak = Color(0xFF566474);
+
+  /// Texto de apoio (tinta fraca).
+  static const Color muted = inkWeak;
+
+  // Linhas.
+  static const Color border = Color(0xFFD3DAE2);
+  static const Color borderStrong = Color(0xFFAAB7C4);
+
+  /// Seta de lista (chevron).
+  static const Color arrow = Color(0xFF9AA9A6);
 
   /// Pede ação (vaga, conferir, em andamento).
-  static const Color amber = Color(0xFF8A5A00);
-  static const Color amberSoft = Color(0xFFFBEFD9);
+  static const Color amber = Color(0xFF8A4B08);
+  static const Color amberSoft = Color(0xFFFDF0D9);
   static const Color amberLine = Color(0xFFE2B866);
 
-  /// Vazio / sem informação.
-  static const Color gray = Color(0xFF6B7773);
-  static const Color graySoft = Color(0xFFECEFEE);
-  static const Color grayLine = Color(0xFFC9D1CE);
+  /// Em dia.
+  static const Color green = Color(0xFF14693F);
+  static const Color greenSoft = Color(0xFFDCF2E5);
 
-  /// Só para erro e ação destrutiva.
-  static const Color danger = Color(0xFFB3261E);
+  /// Informação.
+  static const Color blue = Color(0xFF17508F);
+  static const Color blueSoft = Color(0xFFE2EEFA);
+
+  /// Vazio / sem informação.
+  static const Color gray = Color(0xFF3B4A5A);
+  static const Color graySoft = Color(0xFFE8EDF2);
+  static const Color grayLine = borderStrong;
+
+  /// Só para erro e ação destrutiva (contador também).
+  static const Color danger = Color(0xFFA8201A);
+  static const Color dangerSoft = Color(0xFFFCE6E4);
 
   /// Barras e anéis de progresso (âmbar mais forte para ler em gráfico).
   static const Color amberStrong = Color(0xFFD98A00);
@@ -49,11 +76,63 @@ class AppColors {
     Color(0xFF0E7490),
   ];
 
-  /// Preenchido: neutro (tinta escura sobre fundo suave).
-  static const Color doneSoft = Color(0xFFE3EEEC);
+  /// Fundo suave da marca.
+  static const Color primarySoft = Color(0xFFE0F0EE);
+  static const Color doneSoft = primarySoft;
+
+  /// Sombra de cartão do site.
+  static const List<BoxShadow> cardShadow = <BoxShadow>[
+    BoxShadow(color: Color(0x12000000), blurRadius: 2, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x0A0F1B26), blurRadius: 8, offset: Offset(0, 2)),
+  ];
 }
 
-/// Pílula de situação.
+/// Tons de situação do app.
+enum AppStatusTone { green, amber, red, blue, gray, brand }
+
+/// Texto, fundo e linha de cada tom.
+class AppToneColors {
+  const AppToneColors(this.fg, this.bg, this.line);
+
+  final Color fg;
+  final Color bg;
+  final Color line;
+
+  static AppToneColors of(AppStatusTone tone) => switch (tone) {
+    AppStatusTone.green => const AppToneColors(
+      AppColors.green,
+      AppColors.greenSoft,
+      Color(0xFFA9D9BD),
+    ),
+    AppStatusTone.amber => const AppToneColors(
+      AppColors.amber,
+      AppColors.amberSoft,
+      AppColors.amberLine,
+    ),
+    AppStatusTone.red => const AppToneColors(
+      AppColors.danger,
+      AppColors.dangerSoft,
+      Color(0xFFEDB1AD),
+    ),
+    AppStatusTone.blue => const AppToneColors(
+      AppColors.blue,
+      AppColors.blueSoft,
+      Color(0xFFAFCBEA),
+    ),
+    AppStatusTone.gray => const AppToneColors(
+      AppColors.gray,
+      AppColors.graySoft,
+      AppColors.borderStrong,
+    ),
+    AppStatusTone.brand => const AppToneColors(
+      AppColors.primary,
+      AppColors.primarySoft,
+      Color(0xFFA9CFCB),
+    ),
+  };
+}
+
+/// Pílula de situação (versão antiga; usa os mesmos tons de [AppStatusChip]).
 enum AppChipTone { neutral, amber, gray, primary }
 
 class AppChip extends StatelessWidget {
@@ -63,12 +142,16 @@ class AppChip extends StatelessWidget {
     this.tone = AppChipTone.neutral,
     this.dashed = false,
     this.icon,
+    this.svgIcon,
   });
 
   final String label;
   final AppChipTone tone;
   final bool dashed;
   final IconData? icon;
+
+  /// Ícone do kit ([AppIcons]); tem preferência sobre [icon].
+  final String? svgIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +167,7 @@ class AppChip extends StatelessWidget {
         AppColors.grayLine,
       ),
       AppChipTone.primary => (
-        AppColors.doneSoft,
+        AppColors.primarySoft,
         AppColors.primary,
         Colors.transparent,
       ),
@@ -104,7 +187,10 @@ class AppChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != null) ...[
+          if (svgIcon != null) ...[
+            AppIcon(svgIcon!, size: 13, color: fg, strokeWidth: 2),
+            const SizedBox(width: 4),
+          ] else if (icon != null) ...[
             Icon(icon, size: 13, color: fg),
             const SizedBox(width: 4),
           ],
@@ -289,7 +375,30 @@ Future<void> showHelpSheet(
   ),
 );
 
-/// Tema do app (Material 3) na linguagem do site.
+/// Tema do app (Material 3) na linguagem do site. Só tema claro.
+/// Sem o espaçamento extra do Material: as letras ficam como no site.
+TextTheme _tight(TextTheme theme) {
+  TextStyle zero(TextStyle? style) =>
+      (style ?? const TextStyle()).copyWith(letterSpacing: 0);
+  return TextTheme(
+    displayLarge: zero(theme.displayLarge),
+    displayMedium: zero(theme.displayMedium),
+    displaySmall: zero(theme.displaySmall),
+    headlineLarge: zero(theme.headlineLarge),
+    headlineMedium: zero(theme.headlineMedium),
+    headlineSmall: zero(theme.headlineSmall),
+    titleLarge: zero(theme.titleLarge),
+    titleMedium: zero(theme.titleMedium),
+    titleSmall: zero(theme.titleSmall),
+    bodyLarge: zero(theme.bodyLarge),
+    bodyMedium: zero(theme.bodyMedium),
+    bodySmall: zero(theme.bodySmall),
+    labelLarge: zero(theme.labelLarge),
+    labelMedium: zero(theme.labelMedium),
+    labelSmall: zero(theme.labelSmall),
+  );
+}
+
 ThemeData buildAppTheme() {
   final scheme =
       ColorScheme.fromSeed(
@@ -298,49 +407,139 @@ ThemeData buildAppTheme() {
         surface: AppColors.card,
       ).copyWith(
         primary: AppColors.primary,
-        primaryContainer: AppColors.doneSoft,
+        onPrimary: Colors.white,
+        primaryContainer: AppColors.primarySoft,
         onPrimaryContainer: AppColors.primary,
+        surface: AppColors.card,
+        onSurface: AppColors.ink,
+        onSurfaceVariant: AppColors.inkWeak,
+        outline: AppColors.borderStrong,
+        outlineVariant: AppColors.border,
         error: AppColors.danger,
+        onError: Colors.white,
+        errorContainer: AppColors.dangerSoft,
+        onErrorContainer: AppColors.danger,
+        surfaceTint: Colors.transparent,
       );
-  final pill = StadiumBorder(side: BorderSide(color: AppColors.border));
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: scheme,
+  final base = ThemeData(useMaterial3: true, colorScheme: scheme);
+  final text = base.textTheme
+      .apply(bodyColor: AppColors.ink, displayColor: AppColors.ink)
+      .copyWith(
+        headlineSmall: const TextStyle(
+          fontSize: 21,
+          fontWeight: FontWeight.w800,
+          color: AppColors.ink,
+        ),
+        titleLarge: const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          color: AppColors.ink,
+        ),
+        titleMedium: const TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: AppColors.ink,
+        ),
+        titleSmall: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: AppColors.ink,
+        ),
+        bodyLarge: const TextStyle(
+          fontSize: 16,
+          height: 1.35,
+          color: AppColors.ink,
+        ),
+        bodyMedium: const TextStyle(
+          fontSize: 14,
+          height: 1.35,
+          color: AppColors.ink,
+        ),
+        bodySmall: const TextStyle(
+          fontSize: 13,
+          height: 1.3,
+          color: AppColors.inkWeak,
+        ),
+        labelLarge: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      );
+  final radius12 = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(12),
+  );
+  OutlineInputBorder field(Color c, [double w = 1]) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: BorderSide(color: c, width: w),
+  );
+  final buttonText = text.labelLarge!.copyWith(
+    fontSize: 15,
+    fontWeight: FontWeight.w700,
+  );
+  return base.copyWith(
+    textTheme: _tight(text),
     scaffoldBackgroundColor: AppColors.background,
+    dividerColor: AppColors.border,
+    dividerTheme: const DividerThemeData(
+      color: AppColors.border,
+      thickness: 1,
+      space: 1,
+    ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: <TargetPlatform, PageTransitionsBuilder>{
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      },
+    ),
     appBarTheme: const AppBarTheme(
       centerTitle: false,
-      backgroundColor: AppColors.background,
+      backgroundColor: Colors.white,
+      foregroundColor: AppColors.ink,
       surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+      toolbarHeight: 52,
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
       titleTextStyle: TextStyle(
         color: AppColors.ink,
-        fontSize: 20,
-        fontWeight: FontWeight.w800,
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
       ),
     ),
     cardTheme: CardThemeData(
       color: Colors.white,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
+      margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: AppColors.border),
       ),
     ),
     chipTheme: ChipThemeData(
-      shape: pill,
-      side: const BorderSide(color: AppColors.border),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppColors.borderStrong),
+      ),
+      side: const BorderSide(color: AppColors.borderStrong),
       backgroundColor: Colors.white,
-      selectedColor: AppColors.doneSoft,
-      checkmarkColor: AppColors.primary,
+      selectedColor: AppColors.primary,
+      checkmarkColor: Colors.white,
       labelStyle: const TextStyle(
         color: AppColors.ink,
+        fontWeight: FontWeight.w700,
+      ),
+      secondaryLabelStyle: const TextStyle(
+        color: Colors.white,
         fontWeight: FontWeight.w700,
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: Colors.white,
-      indicatorColor: AppColors.doneSoft,
-      elevation: 2,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: AppColors.primarySoft,
+      elevation: 0,
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
           fontSize: 12,
@@ -354,42 +553,78 @@ ThemeData buildAppTheme() {
       style: FilledButton.styleFrom(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
-        minimumSize: const Size(64, 46),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        minimumSize: const Size(64, 48),
+        textStyle: buttonText,
+        shape: radius12,
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(64, 48),
+        textStyle: buttonText,
+        elevation: 0,
+        shape: radius12,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(64, 46),
+        minimumSize: const Size(64, 48),
         foregroundColor: AppColors.ink,
-        side: const BorderSide(color: AppColors.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        backgroundColor: Colors.white,
+        textStyle: buttonText,
+        side: const BorderSide(color: AppColors.borderStrong),
+        shape: radius12,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         minimumSize: const Size(64, 44),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        foregroundColor: AppColors.primary,
+        textStyle: buttonText,
+        shape: radius12,
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: AppColors.border),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: AppColors.border),
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      hintStyle: const TextStyle(color: AppColors.inkWeak),
+      border: field(AppColors.borderStrong),
+      enabledBorder: field(AppColors.borderStrong),
+      focusedBorder: field(AppColors.primary, 2),
+      errorBorder: field(AppColors.danger),
+      focusedErrorBorder: field(AppColors.danger, 2),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
+      showDragHandle: false,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      titleTextStyle: const TextStyle(
+        color: AppColors.ink,
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: AppColors.ink,
+      contentTextStyle: const TextStyle(color: Colors.white, fontSize: 14.5),
+      actionTextColor: const Color(0xFF9FE0D6),
+      shape: radius12,
+    ),
+    listTileTheme: const ListTileThemeData(iconColor: AppColors.inkMid),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: AppColors.primary,
     ),
   );
 }

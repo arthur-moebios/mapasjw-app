@@ -110,7 +110,10 @@ class FieldPublicView {
           : null,
       upcoming: (json['upcoming'] as List? ?? const [])
           .whereType<Map>()
-          .map((item) => FieldPublicOuting.fromJson(Map<String, dynamic>.from(item)))
+          .map(
+            (item) =>
+                FieldPublicOuting.fromJson(Map<String, dynamic>.from(item)),
+          )
           .toList(growable: false),
     );
   }

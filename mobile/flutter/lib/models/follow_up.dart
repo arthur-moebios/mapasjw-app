@@ -502,3 +502,142 @@ class LeadersAvailabilityData {
             .toList(growable: false),
       );
 }
+
+/// Situação de um cartão de rua em `GET /mobile/street-cards/{id}/work-detail`.
+class CardWorkStatus {
+  const CardWorkStatus({required this.key, required this.label, this.reason});
+
+  /// `concluido`, `em_andamento`, `pendente` ou `inatingivel`.
+  final String key;
+  final String label;
+  final String? reason;
+
+  factory CardWorkStatus.fromJson(Map<String, dynamic> json) => CardWorkStatus(
+    key: _text(json['key']) ?? 'pendente',
+    label: _text(json['label']) ?? 'Não trabalhado',
+    reason: _text(json['reason']),
+  );
+}
+
+class CardWorkLast {
+  const CardWorkLast({
+    this.date,
+    this.days,
+    this.by,
+    this.leader,
+    this.outingDate,
+    this.note,
+  });
+
+  final String? date;
+  final int? days;
+  final String? by;
+  final String? leader;
+  final String? outingDate;
+  final String? note;
+
+  factory CardWorkLast.fromJson(Map<String, dynamic> json) => CardWorkLast(
+    date: _text(json['date']),
+    days: json['days'] is num ? (json['days'] as num).toInt() : null,
+    by: _text(json['by']),
+    leader: _text(json['leader']),
+    outingDate: _text(json['outing_date']),
+    note: _text(json['note']),
+  );
+}
+
+class CardWorkPartial {
+  const CardWorkPartial({
+    required this.street,
+    this.meters,
+    this.date,
+    this.text,
+  });
+
+  final String street;
+  final int? meters;
+  final String? date;
+  final String? text;
+
+  factory CardWorkPartial.fromJson(Map<String, dynamic> json) =>
+      CardWorkPartial(
+        street: _text(json['street']) ?? 'Rua',
+        meters: json['meters'] is num ? (json['meters'] as num).toInt() : null,
+        date: _text(json['date']),
+        text: _text(json['text']),
+      );
+}
+
+/// Último trabalho de um cartão de rua (mesmo dado do painel do site).
+class CardWorkDetail {
+  const CardWorkDetail({
+    required this.id,
+    required this.status,
+    this.code = '',
+    this.name = '',
+    this.group,
+    this.last,
+    this.startedAt,
+    this.completedAt,
+    this.completedBy,
+    this.progressDone = 0,
+    this.progressTotal = 0,
+    this.progressDetailed = false,
+    this.daysInCycle = 0,
+    this.partials = const [],
+    this.times = 0,
+    this.lastDates = const [],
+  });
+
+  final int id;
+  final String code;
+  final String name;
+  final String? group;
+  final CardWorkStatus status;
+  final CardWorkLast? last;
+  final String? startedAt;
+  final String? completedAt;
+  final String? completedBy;
+  final int progressDone;
+  final int progressTotal;
+  final bool progressDetailed;
+  final int daysInCycle;
+  final List<CardWorkPartial> partials;
+  final int times;
+  final List<String> lastDates;
+
+  double get progress => progressTotal <= 0
+      ? 0
+      : (progressDone / progressTotal).clamp(0, 1).toDouble();
+
+  factory CardWorkDetail.fromJson(Map<String, dynamic> json) {
+    final progress = Map<String, dynamic>.from(
+      json['progress'] as Map? ?? const {},
+    );
+    final last = json['last'];
+    return CardWorkDetail(
+      id: _integer(json['id']),
+      code: _text(json['code']) ?? '',
+      name: _text(json['name']) ?? '',
+      group: _text(json['group']),
+      status: CardWorkStatus.fromJson(
+        Map<String, dynamic>.from(json['status'] as Map? ?? const {}),
+      ),
+      last: last is Map
+          ? CardWorkLast.fromJson(Map<String, dynamic>.from(last))
+          : null,
+      startedAt: _text(json['started_at']),
+      completedAt: _text(json['completed_at']),
+      completedBy: _text(json['completed_by']),
+      progressDone: _integer(progress['done']),
+      progressTotal: _integer(progress['total']),
+      progressDetailed: progress['detailed'] == true,
+      daysInCycle: _integer(progress['days_in_cycle']),
+      partials: _maps(json['partials'])
+          .map(CardWorkPartial.fromJson)
+          .toList(growable: false),
+      times: _integer(json['times']),
+      lastDates: _texts(json['last_dates']),
+    );
+  }
+}

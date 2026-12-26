@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -15,7 +16,36 @@ import '../models/programacoes.dart';
 import '../models/publication_citation.dart';
 
 class MobileApi {
-  MobileApi({Dio? dio}) : _dio = dio ?? Dio(_options);
+  MobileApi({Dio? dio}) : _dio = dio ?? Dio(_options) {
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onError: (error, handler) {
+          if (_isSessionExpiry(error)) _sessionExpired.add(null);
+          handler.next(error);
+        },
+      ),
+    );
+  }
+
+  static final StreamController<void> _sessionExpired =
+      StreamController<void>.broadcast(sync: true);
+
+  /// Dispara quando qualquer chamada da conta recebe 401: o token deixou de
+  /// valer e a pessoa precisa entrar de novo.
+  static Stream<void> get sessionExpired => _sessionExpired.stream;
+
+  static bool _isSessionExpiry(DioException error) {
+    if (error.response?.statusCode != 401) return false;
+    final authorization = error.requestOptions.headers['Authorization'];
+    if (authorization is! String || !authorization.startsWith('Bearer ')) {
+      return false;
+    }
+    // O token do acesso por telefone (mcd_) tem a própria tela de entrada.
+    if (authorization.startsWith('Bearer mcd_')) return false;
+    final requestPath = error.requestOptions.path;
+    return !requestPath.endsWith('/mobile/session') &&
+        !requestPath.endsWith('/mobile/auth/token');
+  }
 
   static const String baseUrl = String.fromEnvironment(
     'MAPASJW_API_BASE_URL',
@@ -57,17 +87,6 @@ class MobileApi {
       options: _authenticated(token),
     );
     return CircuitOverviewData.fromJson(response.data ?? const {});
-  }
-
-  Future<MobileDashboardSummary> dashboard({
-    required String token,
-    required int congregationId,
-  }) async {
-    final response = await _dio.get<Map<String, dynamic>>(
-      '/mobile/dashboard',
-      options: _authenticated(token, congregationId),
-    );
-    return MobileDashboardSummary.fromJson(response.data ?? const {});
   }
 
   Future<FieldCalendarData> fieldCalendar({
@@ -1082,6 +1101,68 @@ class MobileApi {
     return MyCartDay.fromJson(response.data ?? const {});
   }
 
+  /// Presença do próprio turno. [answer] nulo limpa a resposta.
+  Future<MyCartPresence> myCartPresence({
+    required String token,
+    required int signupId,
+    required String? answer,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/mobile/my-cart/signups/$signupId/presence',
+      data: {'answer': answer},
+      options: _authenticated(token),
+    );
+    final body = response.data ?? const {};
+    return MyCartPresence.fromJson(
+      body['presence'] is Map
+          ? Map<String, dynamic>.from(body['presence'] as Map)
+          : const {},
+    );
+  }
+
+  /// Avisa ausência. 409 `needs_confirm` vira [MyCartAbsenceNeedsConfirm].
+  Future<MyCartAbsenceResult> myCartAddAbsence({
+    required String token,
+    required String from,
+    String? to,
+    String? reason,
+    bool confirm = false,
+  }) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/mobile/my-cart/absences',
+        data: {
+          'from': from,
+          'to': ?to,
+          'reason': ?reason,
+          if (confirm) 'confirm': true,
+        },
+        options: _authenticated(token),
+      );
+      return MyCartAbsenceResult.fromJson(response.data ?? const {});
+    } on DioException catch (error) {
+      final body = error.response?.data;
+      if (error.response?.statusCode == 409 &&
+          body is Map &&
+          body['needs_confirm'] == true) {
+        throw MyCartAbsenceNeedsConfirm.fromJson(
+          Map<String, dynamic>.from(body),
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> myCartDeleteAbsence({
+    required String token,
+    required int absenceId,
+  }) async {
+    await _dio.delete<Map<String, dynamic>>(
+      '/mobile/my-cart/absences/$absenceId',
+      options: _authenticated(token),
+    );
+  }
+
   Future<MyCartPoint> myCartPoint({
     required String token,
     required int pointId,
@@ -1163,6 +1244,62 @@ class MobileApi {
     );
   }
 
+  /// GET genérico de `/mobile/...` (telas novas que não têm método próprio).
+  Future<Map<String, dynamic>> getJson(
+    String path, {
+    required String token,
+    int? congregationId,
+    Map<String, Object?>? query,
+  }) async {
+    final response = await _dio.get<Object>(
+      path,
+      queryParameters: query,
+      options: _authenticated(token, congregationId),
+    );
+    return _jsonMap(response.data);
+  }
+
+  /// POST/PUT/PATCH/DELETE genérico com corpo JSON.
+  Future<Map<String, dynamic>> sendJson(
+    String method,
+    String path, {
+    required String token,
+    int? congregationId,
+    Object? body,
+  }) async {
+    final response = await _dio.request<Object>(
+      path,
+      data: body,
+      options: _authenticated(
+        token,
+        congregationId,
+      ).copyWith(method: method.toUpperCase()),
+    );
+    return _jsonMap(response.data);
+  }
+
+  /// Envio de um arquivo (multipart) em [field].
+  Future<Map<String, dynamic>> uploadFile(
+    String path, {
+    required String token,
+    int? congregationId,
+    required String field,
+    required List<int> bytes,
+    required String fileName,
+  }) async {
+    final response = await _dio.post<Object>(
+      path,
+      data: FormData.fromMap({
+        field: MultipartFile.fromBytes(bytes, filename: fileName),
+      }),
+      options: _authenticated(token, congregationId),
+    );
+    return _jsonMap(response.data);
+  }
+
+  static Map<String, dynamic> _jsonMap(Object? data) =>
+      data is Map ? Map<String, dynamic>.from(data) : const <String, dynamic>{};
+
   Future<void> revokeSession(String token) async {
     await _dio.delete<void>('/mobile/session', options: _authenticated(token));
   }
@@ -1227,6 +1364,12 @@ class MobileApi {
         }
       }
       final responseMessage = responseBody?['message'];
+      // O limite geral do servidor responde em inglês.
+      if (error.response?.statusCode == 429 &&
+          (responseMessage is! String ||
+              responseMessage.startsWith('Too Many'))) {
+        return 'Muitos pedidos em pouco tempo. Espere um minuto e tente de novo.';
+      }
       if (responseMessage is String && responseMessage.isNotEmpty) {
         return responseMessage;
       }

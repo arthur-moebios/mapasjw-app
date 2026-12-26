@@ -148,26 +148,27 @@ void main() {
     );
   });
 
-  testWidgets('folha de publicações: busca e filtro de assuntos acima do teclado', (
-    tester,
-  ) async {
-    phone(tester);
-    await openWizard(tester);
-    await tester.tap(find.text('Adicionar publicação citada'));
-    await tester.pumpAndSettle();
-    await typeAndExpectAboveKeyboard(
-      tester,
-      find.byKey(const ValueKey('citation-search')),
-    );
-    await tester.enterText(find.byKey(const ValueKey('citation-search')), '');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Ame as Pessoas'));
-    await tester.pumpAndSettle();
-    await typeAndExpectAboveKeyboard(
-      tester,
-      find.byKey(const ValueKey('citation-topic-search')),
-    );
-  });
+  testWidgets(
+    'folha de publicações: busca e filtro de assuntos acima do teclado',
+    (tester) async {
+      phone(tester);
+      await openWizard(tester);
+      await tester.tap(find.text('Adicionar publicação citada'));
+      await tester.pumpAndSettle();
+      await typeAndExpectAboveKeyboard(
+        tester,
+        find.byKey(const ValueKey('citation-search')),
+      );
+      await tester.enterText(find.byKey(const ValueKey('citation-search')), '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ame as Pessoas'));
+      await tester.pumpAndSettle();
+      await typeAndExpectAboveKeyboard(
+        tester,
+        find.byKey(const ValueKey('citation-topic-search')),
+      );
+    },
+  );
 
   testWidgets('detalhes do apartamento: Observação fica acima do teclado', (
     tester,
@@ -186,12 +187,29 @@ void main() {
     'ponto do mapa: título, endereço e observações acima do teclado',
     (tester) async {
       phone(tester);
-      await openSheet(
-        tester,
-        (_) => const MapPointFormSheet(position: LatLng(-22.9, -43.2)),
-        dragHandle: true,
-        overrides: [mobileAppControllerProvider.overrideWith(_Controller.new)],
+      // Em produção a folha vem do `showAppSheet`, que cuida do teclado.
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            mobileAppControllerProvider.overrideWith(_Controller.new),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showMapPointFormSheet(
+                    context,
+                    position: const LatLng(-22.9, -43.2),
+                  ),
+                  child: const Text('abrir'),
+                ),
+              ),
+            ),
+          ),
+        ),
       );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
       for (final key in ['title', 'address', 'notes']) {
         await typeAndExpectAboveKeyboard(
           tester,

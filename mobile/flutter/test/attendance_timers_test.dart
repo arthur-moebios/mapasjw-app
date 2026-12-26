@@ -1,11 +1,13 @@
 import 'package:cartas/models/attendance.dart';
 import 'package:cartas/screens/attendance_screen.dart';
-import 'package:cartas/screens/map_screen.dart';
 import 'package:cartas/screens/timers_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
+import 'package:cartas/theme/app_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/shell_harness.dart';
 
 Map<String, dynamic> _attendanceJson({bool empty = false}) => {
   'month': '2026-10',
@@ -205,8 +207,8 @@ void main() {
     });
 
     test('date labels in pt-BR', () {
-      expect(shortDateLabel(DateTime(2026, 11, 11)), 'qua, 11 nov');
-      expect(monthLabel('2026-10'), 'outubro de 2026');
+      expect(shortDateLabel(DateTime(2026, 11, 11)), 'Qua, 11 nov');
+      expect(monthLabel('2026-10'), 'Outubro de 2026');
     });
   });
 
@@ -222,33 +224,17 @@ void main() {
         canViewAttendance: allowed,
         selectedCongregationId: 17,
       );
-      await tester.pumpWidget(
-        ProviderScope(
-          key: ValueKey(allowed),
-          overrides: [
-            mobileAppControllerProvider.overrideWith(() => _Fake(state)),
-          ],
-          child: MaterialApp(
-            theme: ThemeData(platform: TargetPlatform.android),
-            home: Consumer(
-              builder: (context, ref, child) => ref
-                  .watch(mobileAppControllerProvider)
-                  .when(
-                    data: (_) => const Scaffold(body: MapScreen()),
-                    error: (e, s) => Text('$e'),
-                    loading: () => const SizedBox.shrink(),
-                  ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('Conta'));
+      await tester.pumpWidget(shellHarness(_Fake(state)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('aba-modulos')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Pessoas'), findsOneWidget);
-      expect(find.text('Assistência'), allowed ? findsOneWidget : findsNothing);
-      expect(find.text('Cronômetros'), allowed ? findsOneWidget : findsNothing);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('modulo-pessoas')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('modulo-reunioes')),
+        allowed ? findsOneWidget : findsNothing,
+      );
     }
   });
 
@@ -262,8 +248,8 @@ void main() {
     await tester.pumpWidget(_app(fake, const AttendanceScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('outubro de 2026'), findsOneWidget);
-    expect(find.text('qua, 14 out'), findsOneWidget);
+    expect(find.text('Outubro de 2026'), findsOneWidget);
+    expect(find.text('Qua, 14 out'), findsOneWidget);
     expect(find.text('65'), findsOneWidget);
     expect(find.text('60'), findsOneWidget);
     expect(find.textContaining('presencial 55 · Zoom 10'), findsOneWidget);
@@ -292,7 +278,7 @@ void main() {
       _app(_Fake(state, failAttendance: true), const AttendanceScreen()),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Tentar novamente'), findsOneWidget);
+    expect(find.text('Tentar de novo'), findsOneWidget);
   });
 
   testWidgets('timers screen shows rooms, sections, overtime and totals', (
@@ -310,7 +296,7 @@ void main() {
     await tester.pumpWidget(_app(fake, const TimersScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('quarta-feira, 11 de novembro de 2026'), findsOneWidget);
+    expect(find.text('Quarta-feira, 11 de novembro de 2026'), findsOneWidget);
     expect(find.text('Salão Principal'), findsOneWidget);
     expect(find.text('Sala B'), findsOneWidget);
     expect(find.text('Nossa Vida Cristã'), findsOneWidget);
@@ -322,8 +308,8 @@ void main() {
     final overtime = tester.widget<Text>(find.text('Usado 10:45'));
     expect(
       overtime.style?.color,
-      ThemeData().colorScheme.error,
-      reason: 'passou do tempo usa a cor de erro do tema',
+      AppColors.danger,
+      reason: 'passou do tempo usa o vermelho do app',
     );
 
     await tester.scrollUntilVisible(

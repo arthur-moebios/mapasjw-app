@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/attendance.dart';
 import '../state/mobile_app_controller.dart';
+import '../ui/ui.dart';
+import 'native_state_message.dart';
 
 /// Consulta da assistência às reuniões, por mês (somente leitura).
 class AttendanceScreen extends ConsumerStatefulWidget {
@@ -13,9 +15,12 @@ class AttendanceScreen extends ConsumerStatefulWidget {
 }
 
 class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
-  Future<AttendanceMonth>? _future;
+  AttendanceMonth? _data;
+  Object? _error;
+  bool _loading = false;
   int? _congregationId;
   String? _month;
+  int _seq = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -24,197 +29,224 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     if (_congregationId != congregationId) {
       _congregationId = congregationId;
       _month = null;
-      _future = congregationId == null ? null : _load();
+      _data = null;
+      _error = null;
+      if (congregationId != null) {
+        _loading = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      }
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Assistência')),
+    return AppPage(
+      title: 'Assistência',
       body: congregationId == null
-          ? const _Message(
+          ? const StateMessage(
               icon: Icons.apartment_outlined,
               title: 'Escolha uma congregação',
               message:
                   'Selecione uma congregação para consultar a assistência.',
             )
-          : FutureBuilder<AttendanceMonth>(
-              future: _future,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _Message(
-                    icon: Icons.cloud_off_outlined,
-                    title: 'Não foi possível carregar',
-                    message: snapshot.error is StateError
-                        ? (snapshot.error! as StateError).message.toString()
-                        : 'Verifique a conexão e tente novamente.',
-                    action: TextButton.icon(
-                      onPressed: _reload,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('Tentar novamente'),
-                    ),
-                  );
-                }
-                return _AttendanceBody(
-                  data: snapshot.requireData,
-                  onRefresh: _reload,
-                  onMonth: _go,
-                );
-              },
-            ),
+          : _content(),
     );
   }
 
-  Future<AttendanceMonth> _load() => ref
-      .read(mobileAppControllerProvider.notifier)
-      .loadAttendance(month: _month);
+  Widget _content() {
+    final data = _data;
+    if (data == null) {
+      if (_error != null) {
+        return LoadErrorView(error: _error, onRetry: _load);
+      }
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: AppSkeleton.cards(count: 2),
+      );
+    }
+    return _AttendanceBody(
+      data: data,
+      loading: _loading,
+      onRefresh: _load,
+      onMonth: _go,
+    );
+  }
 
-  Future<void> _reload() async {
-    setState(() {
-      _future = _load();
-    });
+  Future<void> _load() async {
+    final seq = ++_seq;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      await _future;
-    } catch (_) {
-      // O erro já aparece na tela, com "Tentar novamente".
+      final data = await ref
+          .read(mobileAppControllerProvider.notifier)
+          .loadAttendance(month: _month);
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _data = data;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+        if (_data != null) {
+          showAppToast(context, loadErrorText(error));
+        }
+      });
     }
   }
 
   void _go(String month) {
     _month = month;
-    setState(() {
-      _future = _load();
-    });
+    _load();
   }
 }
 
 class _AttendanceBody extends StatelessWidget {
   const _AttendanceBody({
     required this.data,
+    required this.loading,
     required this.onRefresh,
     required this.onMonth,
   });
 
   final AttendanceMonth data;
+  final bool loading;
   final Future<void> Function() onRefresh;
   final ValueChanged<String> onMonth;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final previous = data.previousMonth;
-    final next = data.nextMonth;
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
         children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Mês anterior',
-                onPressed: previous == null ? null : () => onMonth(previous),
-                icon: const Icon(Icons.chevron_left_rounded),
-              ),
-              Expanded(
-                child: Text(
-                  monthLabel(data.month),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Próximo mês',
-                onPressed: next == null ? null : () => onMonth(next),
-                icon: const Icon(Icons.chevron_right_rounded),
-              ),
-            ],
+          MonthSwitcher(
+            label: monthLabel(data.month),
+            previous: data.previousMonth,
+            next: data.nextMonth,
+            onMonth: onMonth,
           ),
+          if (loading) const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: 8),
-          _AveragesCard(averages: data.averages),
-          const SizedBox(height: 16),
-          Text(
-            'Reuniões do mês',
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: theme.colorScheme.secondary,
-            ),
-          ),
-          const SizedBox(height: 8),
+          for (final a in data.averages) _AverageCard(average: a),
+          const GroupLabel('Reuniões do mês'),
           if (data.records.isEmpty)
-            const _Message(
-              icon: Icons.event_busy_outlined,
-              title: 'Nenhuma assistência registrada',
-              message: 'Não há registros neste mês.',
+            const AppCard(
+              child: StateMessageInline(
+                title: 'Nenhuma assistência registrada',
+                message: 'Não há registros neste mês.',
+              ),
             )
           else
-            ...data.records.map((record) => _RecordCard(record: record)),
+            for (final record in data.records) _RecordCard(record: record),
         ],
       ),
     );
   }
 }
 
-class _AveragesCard extends StatelessWidget {
-  const _AveragesCard({required this.averages});
+/// Vazio dentro de cartão: duas linhas, sem ícone grande.
+class StateMessageInline extends StatelessWidget {
+  const StateMessageInline({
+    required this.title,
+    required this.message,
+    super.key,
+  });
 
-  final List<AttendanceAverage> averages;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 2),
+      Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+      ),
+    ],
+  );
+}
+
+/// Média do tipo de reunião: número grande e a divisão presencial x Zoom.
+class _AverageCard extends StatelessWidget {
+  const _AverageCard({required this.average});
+
+  final AttendanceAverage average;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    final a = average;
+    final empty = a.average == null;
+    final count = a.meetings;
+    final inPerson = a.inPerson ?? 0;
+    final zoom = a.zoom ?? 0;
+    final hasSplit = !empty && (a.inPerson != null || a.zoom != null);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Médias do mês',
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: colors.primary,
-              ),
-            ),
-            const Divider(height: 20),
-            for (var i = 0; i < averages.length; i++) ...[
-              if (i > 0) const Divider(height: 12),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            averages[i].label,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            _detail(averages[i]),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'MÉDIA · ${a.label}'.toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.0,
+                          color: AppColors.inkWeak,
+                        ),
                       ),
-                    ),
-                    Text(
-                      averages[i].average?.toString() ?? '—',
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        color: averages[i].average == null
-                            ? colors.onSurfaceVariant
-                            : colors.primary,
-                        fontWeight: FontWeight.w800,
+                      const SizedBox(height: 2),
+                      Text(
+                        empty
+                            ? 'sem reuniões neste mês'
+                            : '$count ${count == 1 ? 'reunião' : 'reuniões'}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.inkMid,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 12),
+                Text(
+                  a.average?.toString() ?? '—',
+                  style: TextStyle(
+                    fontSize: 40,
+                    height: 1,
+                    fontWeight: FontWeight.w800,
+                    color: empty ? AppColors.borderStrong : AppColors.primary,
+                  ),
+                ),
+              ],
+            ),
+            if (hasSplit) ...[
+              const SizedBox(height: 12),
+              _SplitBar(inPerson: inPerson, zoom: zoom),
+              const SizedBox(height: 8),
+              Text(
+                'presencial ${a.inPerson ?? '—'} · Zoom ${a.zoom ?? '—'}',
+                style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
               ),
             ],
           ],
@@ -222,13 +254,42 @@ class _AveragesCard extends StatelessWidget {
       ),
     );
   }
+}
 
-  String _detail(AttendanceAverage average) {
-    if (average.average == null) return 'sem reuniões neste mês';
-    final count = average.meetings;
-    final base = '$count ${count == 1 ? 'reunião' : 'reuniões'}';
-    if (average.inPerson == null && average.zoom == null) return base;
-    return '$base · presencial ${average.inPerson ?? '—'} · Zoom ${average.zoom ?? '—'}';
+class _SplitBar extends StatelessWidget {
+  const _SplitBar({required this.inPerson, required this.zoom});
+
+  final int inPerson;
+  final int zoom;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = inPerson + zoom;
+    final a = total == 0 ? 1 : inPerson;
+    final b = total == 0 ? 0 : zoom;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        height: 8,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (a > 0)
+              Expanded(
+                flex: a,
+                child: const ColoredBox(color: AppColors.primary),
+              ),
+            if (b > 0)
+              Expanded(
+                flex: b,
+                child: const ColoredBox(color: AppColors.blue),
+              ),
+            if (total == 0)
+              const Expanded(child: ColoredBox(color: AppColors.graySoft)),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -239,15 +300,9 @@ class _RecordCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: colors.onSurfaceVariant,
-    );
-    return Card(
-      margin: const EdgeInsets.only(bottom: 9),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
         child: Row(
           children: [
             Expanded(
@@ -256,42 +311,63 @@ class _RecordCard extends StatelessWidget {
                 children: [
                   Text(
                     shortDateLabel(record.date),
-                    style: theme.textTheme.titleSmall,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                  Text(record.typeLabel, style: muted),
-                  const Divider(height: 14),
-                  Row(
+                  Text(
+                    record.typeLabel,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.inkMid,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
                     children: [
-                      Text(
+                      AppStatusChip(
                         'Presencial ${record.inPerson ?? '—'}',
-                        style: theme.textTheme.bodySmall,
+                        AppStatusTone.brand,
                       ),
-                      const SizedBox(width: 16),
-                      Text(
+                      AppStatusChip(
                         'Zoom ${record.zoom ?? '—'}',
-                        style: theme.textTheme.bodySmall,
+                        AppStatusTone.blue,
                       ),
                     ],
                   ),
                   if (record.note != null)
                     Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(record.note!, style: muted),
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        record.note!,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.inkMid,
+                        ),
+                      ),
                     ),
                 ],
               ),
             ),
             const SizedBox(width: 12),
             Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
                   record.total?.toString() ?? '—',
-                  style: theme.textTheme.headlineSmall?.copyWith(
+                  style: const TextStyle(
+                    fontSize: 32,
+                    height: 1,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                Text('total', style: muted),
+                const SizedBox(height: 2),
+                const Text(
+                  'total',
+                  style: TextStyle(fontSize: 12, color: AppColors.inkWeak),
+                ),
               ],
             ),
           ],
@@ -299,40 +375,4 @@ class _RecordCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 4),
-          Text(message, textAlign: TextAlign.center),
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    ),
-  );
 }

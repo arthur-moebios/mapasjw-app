@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/mobile_models.dart';
 import '../state/mobile_app_controller.dart';
+import '../ui/ui.dart';
+import 'native_state_message.dart';
 
 class PeopleScreen extends ConsumerStatefulWidget {
   const PeopleScreen({super.key});
@@ -13,6 +15,7 @@ class PeopleScreen extends ConsumerStatefulWidget {
 
 class _PeopleScreenState extends ConsumerState<PeopleScreen> {
   Future<List<MobilePerson>>? _peopleFuture;
+  List<MobilePerson>? _last;
   int? _congregationId;
   String _search = '';
 
@@ -22,15 +25,16 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
     final congregationId = app.selectedCongregationId;
     if (_congregationId != congregationId) {
       _congregationId = congregationId;
+      _last = null;
       _peopleFuture = congregationId == null
           ? null
           : ref.read(mobileAppControllerProvider.notifier).loadNativePeople();
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Pessoas')),
+    return AppPage(
+      title: 'Pessoas',
       body: congregationId == null
-          ? const _PeopleMessage(
+          ? const StateMessage(
               icon: Icons.apartment_outlined,
               title: 'Escolha uma congregação',
               message: 'Selecione uma congregação para consultar as pessoas.',
@@ -38,81 +42,102 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
           : FutureBuilder<List<MobilePerson>>(
               future: _peopleFuture,
               builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _PeopleMessage(
-                    icon: Icons.cloud_off_outlined,
-                    title: 'Não foi possível carregar',
-                    message: snapshot.error is StateError
-                        ? (snapshot.error! as StateError).message.toString()
-                        : 'Verifique a conexão e tente novamente.',
-                    action: TextButton.icon(
-                      onPressed: _reload,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('Tentar novamente'),
-                    ),
+                if (snapshot.hasData) _last = snapshot.data;
+                final data = snapshot.data ?? _last;
+                if (data == null) {
+                  if (snapshot.hasError) {
+                    return LoadErrorView(
+                      error: snapshot.error,
+                      onRetry: _reload,
+                    );
+                  }
+                  return const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: AppSkeleton.list(),
                   );
                 }
-
-                final people = (snapshot.data ?? const <MobilePerson>[])
-                    .where((person) {
-                      final query = _search.trim().toLowerCase();
-                      return query.isEmpty ||
-                          person.name.toLowerCase().contains(query) ||
-                          person.email.toLowerCase().contains(query) ||
-                          person.profile.toLowerCase().contains(query);
-                    })
-                    .toList(growable: false);
-                return RefreshIndicator(
-                  onRefresh: _reload,
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
-                    children: [
-                      Text(
-                        'Pessoas da congregação',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${snapshot.data?.length ?? 0} cadastradas',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        onChanged: (value) => setState(() => _search = value),
-                        decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          hintText: 'Buscar nome, e-mail ou perfil',
-                          suffixIcon: _search.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Limpar busca',
-                                  onPressed: () => setState(() => _search = ''),
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (people.isEmpty)
-                        const _PeopleMessage(
-                          icon: Icons.search_off_rounded,
-                          title: 'Nenhuma pessoa encontrada',
-                          message: 'Tente outro nome, e-mail ou perfil.',
-                        )
-                      else
-                        ...people.map((person) => _PersonCard(person: person)),
-                    ],
-                  ),
-                );
+                return _list(data);
               },
             ),
     );
   }
+
+  Widget _list(List<MobilePerson> all) {
+    final query = _search.trim().toLowerCase();
+    final people = all
+        .where(
+          (p) =>
+              query.isEmpty ||
+              p.name.toLowerCase().contains(query) ||
+              p.email.toLowerCase().contains(query) ||
+              p.profile.toLowerCase().contains(query),
+        )
+        .toList(growable: false);
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              '${all.length} ${all.length == 1 ? 'cadastrada' : 'cadastradas'}',
+              style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            onChanged: (value) => setState(() => _search = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Padding(
+                padding: EdgeInsets.all(13),
+                child: AppIcon(
+                  AppIcons.busca,
+                  size: 20,
+                  color: AppColors.inkWeak,
+                ),
+              ),
+              hintText: 'Buscar nome, e-mail ou perfil',
+              suffixIcon: _search.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Limpar busca',
+                      onPressed: () => setState(() => _search = ''),
+                      icon: const AppIcon(AppIcons.fechar, size: 18),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (people.isEmpty)
+            const StateMessage(
+              icon: Icons.search_off_rounded,
+              title: 'Nenhuma pessoa encontrada',
+              message: 'Tente outro nome, e-mail ou perfil.',
+            )
+          else
+            AppListCard(
+              children: [
+                for (final person in people)
+                  AppListRow(
+                    leading: AppAvatar(name: person.name, size: 40),
+                    title: '${person.name}${person.isSelf ? ' · Você' : ''}',
+                    subtitle: person.profile,
+                    chip: person.isActive
+                        ? null
+                        : const AppStatusChip('Inativa', AppStatusTone.red),
+                    onTap: () => _open(person),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _open(MobilePerson person) =>
+      showAppSheet<void>(context, builder: (_) => PersonSheet(person: person));
 
   Future<void> _reload() async {
     setState(() {
@@ -120,148 +145,96 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
           .read(mobileAppControllerProvider.notifier)
           .loadNativePeople();
     });
-    await _peopleFuture;
+    try {
+      await _peopleFuture;
+    } catch (_) {
+      // O erro aparece na tela, com "Tentar de novo".
+    }
   }
 }
 
-class _PersonCard extends StatelessWidget {
-  const _PersonCard({required this.person});
+/// Perfil da pessoa numa folha (o servidor não envia telefone).
+class PersonSheet extends StatelessWidget {
+  const PersonSheet({required this.person, super.key});
 
   final MobilePerson person;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 9),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        leading: CircleAvatar(
-          backgroundColor: colors.primaryContainer,
-          foregroundColor: colors.primary,
-          child: Text(
-            person.name.isEmpty
-                ? '?'
-                : person.name.characters.first.toUpperCase(),
-          ),
-        ),
-        title: Text(
-          '${person.name}${person.isSelf ? ' · Você' : ''}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Text(
-                person.email,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-              ),
-              const SizedBox(height: 7),
-              Wrap(
-                spacing: 7,
-                runSpacing: 5,
-                children: [
-                  _PersonBadge(
-                    label: person.profile,
-                    color: colors.secondaryContainer,
-                    foreground: colors.onSecondaryContainer,
-                  ),
-                  _PersonBadge(
-                    label: person.isActive ? 'Ativa' : 'Inativa',
-                    color: person.isActive
-                        ? colors.tertiaryContainer
-                        : colors.errorContainer,
-                    foreground: person.isActive
-                        ? colors.onTertiaryContainer
-                        : colors.onErrorContainer,
-                  ),
-                ],
+              AppAvatar(name: person.name, size: 56),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      person.name,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        AppStatusChip(person.profile, AppStatusTone.brand),
+                        AppStatusChip(
+                          person.isActive ? 'Ativa' : 'Inativa',
+                          person.isActive
+                              ? AppStatusTone.green
+                              : AppStatusTone.red,
+                        ),
+                        if (person.isSelf)
+                          const AppStatusChip('Você', AppStatusTone.gray),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-        ),
-        isThreeLine: true,
+          const SizedBox(height: 14),
+          if (person.email.isNotEmpty)
+            _Info(label: 'E-mail', value: person.email),
+        ],
       ),
     );
   }
 }
 
-class _PersonBadge extends StatelessWidget {
-  const _PersonBadge({
-    required this.label,
-    required this.color,
-    required this.foreground,
-  });
+class _Info extends StatelessWidget {
+  const _Info({required this.label, required this.value});
 
   final String label;
-  final Color color;
-  final Color foreground;
+  final String value;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(999),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: foreground,
-          fontWeight: FontWeight.w700,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.2,
+            color: AppColors.inkWeak,
+          ),
         ),
-      ),
-    ),
-  );
-}
-
-class _PeopleMessage extends StatelessWidget {
-  const _PeopleMessage({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 38, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (action != null) ...[const SizedBox(height: 12), action!],
-        ],
-      ),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(fontSize: 15)),
+      ],
     ),
   );
 }

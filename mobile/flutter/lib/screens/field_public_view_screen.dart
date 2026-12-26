@@ -1,20 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/mobile_api.dart';
+import '../location/ui/app_map.dart';
+import '../location/ui/directions.dart';
 import '../models/attendance.dart' show parseIsoDate;
 import '../models/cart.dart' show weekdayAbbr;
 import '../models/field_public_view.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
-import 'native_state_message.dart';
+import '../ui/ui.dart';
 
 /// Abre o mapa externo; troque nos testes.
 Future<bool> Function(Uri uri) fieldMapLauncher = (uri) =>
     launchUrl(uri, mode: LaunchMode.externalApplication);
 
-/// Aba "Campo" somente leitura: a saída em destaque e as próximas.
+/// Campo do publicador (somente leitura): a próxima saída em destaque, com
+/// mapa e "Como chegar", e as próximas da semana em lista.
 class FieldPublicViewScreen extends ConsumerStatefulWidget {
   const FieldPublicViewScreen({super.key});
 
@@ -80,60 +83,75 @@ class _FieldPublicViewScreenState extends ConsumerState<FieldPublicViewScreen> {
       },
     );
     final data = _data;
-    if (data == null) {
-      if (_loading) return const Center(child: CircularProgressIndicator());
-      return StateMessage(
-        icon: Icons.cloud_off_outlined,
-        title: 'Não foi possível carregar',
-        message: fieldErrorText(_error),
-        action: TextButton.icon(
-          onPressed: () => _load(),
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('Tentar novamente'),
+    final List<Widget> children;
+    if (data != null) {
+      children = _children(context, data);
+    } else if (_loading) {
+      children = const [AppSkeleton.cards(count: 2)];
+    } else {
+      children = [
+        SizedBox(
+          height: 360,
+          child: AppErrorState(message: fieldErrorText(_error), onRetry: _load),
         ),
-      );
+      ];
     }
-    final featured = data.featured;
-    return RefreshIndicator(
-      onRefresh: () => _load(keepContent: true),
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
-        children: [
-          Text('Campo', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 14),
-          if (featured == null)
-            const _EmptyCard()
-          else ...[
-            if (data.upcomingNotice)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: AppChip(
-                    'Próxima saída',
-                    tone: AppChipTone.amber,
-                    icon: Icons.event_outlined,
-                  ),
-                ),
-              ),
-            _FeaturedCard(outing: featured),
-          ],
-          if (data.others.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            const Text(
-              'Próximas saídas',
-              style: TextStyle(
-                color: AppColors.ink,
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            for (final outing in data.others) _UpcomingTile(outing: outing),
-          ],
-        ],
+    return AppPage(
+      title: 'Campo',
+      showBack: false,
+      body: RefreshIndicator(
+        onRefresh: () => _load(keepContent: true),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
+          children: children,
+        ),
       ),
     );
+  }
+
+  List<Widget> _children(BuildContext context, FieldPublicView data) {
+    final featured = data.featured;
+    return [
+      if (featured == null)
+        const AppEmpty(
+          icon: AppIcons.calendario,
+          message: 'Nenhuma saída marcada para esta semana',
+        )
+      else ...[
+        if (data.upcomingNotice)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: AppStatusChip(
+                'Próxima saída',
+                AppStatusTone.amber,
+                dot: true,
+              ),
+            ),
+          ),
+        _FeaturedCard(outing: featured),
+      ],
+      if (data.others.isNotEmpty) ...[
+        const SizedBox(height: 24),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: Text(
+            'PRÓXIMAS SAÍDAS',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: AppColors.inkWeak,
+            ),
+          ),
+        ),
+        AppListCard(
+          children: [for (final o in data.others) _UpcomingTile(outing: o)],
+        ),
+      ],
+    ];
   }
 }
 
@@ -144,7 +162,21 @@ String fieldErrorText(Object? error) {
   return MobileApi.messageForError(error);
 }
 
-Future<void> _openMap(BuildContext context, FieldPublicOuting outing) async {
+LatLng? _point(FieldPublicOuting o) =>
+    o.hasCoordinates ? LatLng(o.latitude!, o.longitude!) : null;
+
+/// Com posição: folha "Como chegar" (Google Maps, Waze, Apple). Sem posição:
+/// o link do servidor no navegador.
+Future<void> _comoChegar(BuildContext context, FieldPublicOuting outing) async {
+  final point = _point(outing);
+  if (point != null) {
+    await showDirectionsSheet(
+      context,
+      destination: point,
+      label: outing.address ?? 'Saída de campo',
+    );
+    return;
+  }
   final uri = outing.mapUri;
   if (uri == null) return;
   var opened = false;
@@ -154,41 +186,12 @@ Future<void> _openMap(BuildContext context, FieldPublicOuting outing) async {
     opened = false;
   }
   if (!opened && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Não foi possível abrir o mapa.')),
+    showAppToast(
+      context,
+      'Não foi possível abrir o mapa.',
+      tone: AppStatusTone.red,
     );
   }
-}
-
-BoxDecoration _card({bool cancelled = false}) => BoxDecoration(
-  color: Colors.white,
-  borderRadius: BorderRadius.circular(22),
-  border: Border.all(color: cancelled ? AppColors.grayLine : AppColors.border),
-);
-
-class _EmptyCard extends StatelessWidget {
-  const _EmptyCard();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
-    decoration: _card(),
-    child: const Column(
-      children: [
-        Icon(Icons.event_busy_outlined, size: 40, color: AppColors.gray),
-        SizedBox(height: 10),
-        Text(
-          'Nenhuma saída marcada para esta semana',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: AppColors.ink,
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 class _FeaturedCard extends StatelessWidget {
@@ -200,95 +203,118 @@ class _FeaturedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cancelled = outing.cancelled;
     final ink = cancelled ? AppColors.gray : AppColors.ink;
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: _card(cancelled: cancelled),
+    final point = _point(outing);
+    return AppCard(
+      padding: EdgeInsets.zero,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  outing.dateLabel,
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    decoration: cancelled ? TextDecoration.lineThrough : null,
-                  ),
+          if (point != null && !cancelled)
+            SizedBox(
+              height: 150,
+              child: IgnorePointer(
+                child: AppMap(
+                  initialTarget: point,
+                  initialZoom: 16,
+                  showLocationButton: false,
+                  fitTo: [point],
                 ),
               ),
-              if (cancelled)
-                const AppChip('Cancelada', tone: AppChipTone.gray),
-            ],
+            ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        outing.dateLabel,
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          decoration: cancelled
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                    ),
+                    if (cancelled)
+                      const AppStatusChip('Cancelada', AppStatusTone.gray),
+                  ],
+                ),
+                if (outing.time != null)
+                  Text(
+                    outing.time!,
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 34,
+                      height: 1.15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                if (outing.address != null)
+                  _Line(icon: AppIcons.pino, text: outing.address!),
+                if (point != null && !cancelled)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 28, bottom: 6),
+                    child: DistanceLabel(
+                      to: point,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: AppColors.inkWeak,
+                      ),
+                    ),
+                  ),
+                if (outing.reference != null)
+                  _Line(text: 'Ref.: ${outing.reference}', muted: true),
+                if (outing.leader != null)
+                  _Line(icon: AppIcons.pessoa, text: outing.leader!),
+                if (outing.groups.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final group in outing.groups)
+                        AppStatusChip(group, AppStatusTone.brand),
+                    ],
+                  ),
+                ],
+                if (outing.note != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.amberSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      outing.note!,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                  ),
+                ],
+                if (outing.mapUri != null && !cancelled) ...[
+                  const SizedBox(height: 14),
+                  AppButton.primary(
+                    label: 'Como chegar',
+                    icon: AppIcons.comoChegar,
+                    expand: true,
+                    onPressed: () => _comoChegar(context, outing),
+                  ),
+                ],
+              ],
+            ),
           ),
-          if (outing.time != null) ...[
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                const Icon(Icons.schedule_outlined, size: 18, color: AppColors.muted),
-                const SizedBox(width: 6),
-                Text(
-                  outing.time!,
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 14),
-          if (outing.address != null)
-            _Line(icon: Icons.place_outlined, text: outing.address!),
-          if (outing.reference != null)
-            _Line(
-              icon: Icons.info_outline_rounded,
-              text: 'Ref.: ${outing.reference}',
-              muted: true,
-            ),
-          if (outing.leader != null)
-            _Line(icon: Icons.person_outline_rounded, text: outing.leader!),
-          if (outing.groups.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final group in outing.groups)
-                  AppChip(group, icon: Icons.groups_outlined),
-              ],
-            ),
-          ],
-          if (outing.note != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.amberSoft,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                outing.note!,
-                style: const TextStyle(color: AppColors.amber),
-              ),
-            ),
-          ],
-          if (outing.mapUri != null && !cancelled) ...[
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: () => _openMap(context, outing),
-              icon: const Icon(Icons.map_outlined),
-              label: const Text('Abrir no mapa'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -296,9 +322,9 @@ class _FeaturedCard extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.icon, required this.text, this.muted = false});
+  const _Line({this.icon, required this.text, this.muted = false});
 
-  final IconData icon;
+  final String? icon;
   final String text;
   final bool muted;
 
@@ -308,13 +334,20 @@ class _Line extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 19, color: AppColors.muted),
-        const SizedBox(width: 8),
+        SizedBox(
+          width: 19,
+          child: icon == null
+              ? null
+              : AppIcon(icon!, size: 19, color: AppColors.inkWeak),
+        ),
+        const SizedBox(width: 9),
         Expanded(
           child: Text(
             text,
             style: TextStyle(
-              color: muted ? AppColors.muted : AppColors.ink,
+              fontSize: 15,
+              height: 1.3,
+              color: muted ? AppColors.inkWeak : AppColors.ink,
               fontWeight: muted ? FontWeight.w500 : FontWeight.w600,
             ),
           ),
@@ -333,73 +366,51 @@ class _UpcomingTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final date = parseIsoDate(outing.date);
     final cancelled = outing.cancelled;
-    final details = [
-      ?outing.time,
-      ?outing.address,
-    ].join(' · ');
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      decoration: _card(cancelled: cancelled),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 44,
-            child: Column(
-              children: [
-                Text(
-                  date == null ? '' : weekdayAbbr(date),
-                  style: const TextStyle(
-                    color: AppColors.muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  date?.day.toString() ?? outing.date,
-                  style: TextStyle(
-                    color: cancelled ? AppColors.gray : AppColors.ink,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    height: 1.1,
-                  ),
-                ),
-              ],
+    final details = [?outing.time, ?outing.address].join(' · ');
+    final canGo = outing.mapUri != null && !cancelled;
+    return AppListRow(
+      leading: SizedBox(
+        width: 44,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              date == null ? '' : weekdayAbbr(date),
+              style: const TextStyle(
+                color: AppColors.inkWeak,
+                fontSize: 11,
+                letterSpacing: 1,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  details.isEmpty ? 'Saída de campo' : details,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: cancelled ? AppColors.gray : AppColors.ink,
-                    fontWeight: FontWeight.w700,
-                    decoration: cancelled ? TextDecoration.lineThrough : null,
-                  ),
-                ),
-                if (outing.leader != null)
-                  Text(
-                    outing.leader!,
-                    style: const TextStyle(color: AppColors.muted, fontSize: 13),
-                  ),
-              ],
+            Text(
+              date?.day.toString() ?? outing.date,
+              style: TextStyle(
+                color: cancelled ? AppColors.gray : AppColors.ink,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                height: 1.1,
+              ),
             ),
-          ),
-          if (cancelled)
-            const AppChip('Cancelada', tone: AppChipTone.gray)
-          else if (outing.mapUri != null)
-            IconButton(
-              tooltip: 'Abrir no mapa',
-              icon: const Icon(Icons.map_outlined),
-              onPressed: () => _openMap(context, outing),
-            ),
-        ],
+          ],
+        ),
       ),
+      title: details.isEmpty ? 'Saída de campo' : details,
+      subtitle: outing.leader,
+      chip: cancelled
+          ? const AppStatusChip('Cancelada', AppStatusTone.gray)
+          : null,
+      trailing: canGo
+          ? IconButton(
+              tooltip: 'Como chegar',
+              icon: const AppIcon(
+                AppIcons.comoChegar,
+                color: AppColors.primary,
+              ),
+              onPressed: () => _comoChegar(context, outing),
+            )
+          : null,
+      showArrow: false,
     );
   }
 }

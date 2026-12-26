@@ -4,13 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/attendance.dart';
 import '../models/cart.dart' show titleCaseName, weekdayAbbr;
 import '../models/programacoes.dart';
+import '../shell/shell_scope.dart';
 import '../state/mobile_app_controller.dart';
-import '../theme/app_colors.dart';
+import '../ui/ui.dart';
 import 'native_state_message.dart';
 
 /// Designações da reunião, AVA e limpeza, por mês (somente leitura).
 class ProgramacoesScreen extends ConsumerStatefulWidget {
-  const ProgramacoesScreen({super.key});
+  const ProgramacoesScreen({this.initialType = 'reunioes', super.key});
+
+  /// `reunioes`, `weekend`, `ava` ou `limpeza` (o `tipo` da seção no site).
+  final String initialType;
 
   @override
   ConsumerState<ProgramacoesScreen> createState() => _ProgramacoesScreenState();
@@ -25,8 +29,9 @@ class _ProgramacoesScreenState extends ConsumerState<ProgramacoesScreen> {
   ];
 
   Future<ProgramacoesMonth>? _future;
+  ProgramacoesMonth? _last;
   int? _congregationId;
-  String _type = 'reunioes';
+  late String _type = widget.initialType;
   String? _month;
 
   @override
@@ -40,6 +45,7 @@ class _ProgramacoesScreenState extends ConsumerState<ProgramacoesScreen> {
   void _startFor(int? congregationId) {
     _congregationId = congregationId;
     _month = null;
+    _last = null;
     _future = congregationId == null ? null : _load();
   }
 
@@ -55,9 +61,11 @@ class _ProgramacoesScreenState extends ConsumerState<ProgramacoesScreen> {
     );
     final app = ref.watch(mobileAppControllerProvider).requireValue;
     final congregationId = app.selectedCongregationId;
+    // Dentro de um módulo a seção decide o tipo; fora dele há um seletor.
+    final inModule = ModuleHost.maybeOf(context) != null;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Programações')),
+    return AppPage(
+      title: 'Programações',
       body: congregationId == null
           ? const StateMessage(
               icon: Icons.apartment_outlined,
@@ -67,46 +75,40 @@ class _ProgramacoesScreenState extends ConsumerState<ProgramacoesScreen> {
             )
           : Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        for (final (key, label) in _types)
-                          ChoiceChip(
-                            label: Text(label),
-                            selected: _type == key,
-                            onSelected: (_) => _setType(key),
-                          ),
-                      ],
+                if (!inModule)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _TypeButton(
+                        label: _typeLabel(_type),
+                        onTap: _pickType,
+                      ),
                     ),
                   ),
-                ),
                 Expanded(
                   child: FutureBuilder<ProgramacoesMonth>(
                     future: _future,
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return StateMessage(
-                          icon: Icons.cloud_off_outlined,
-                          title: 'Não foi possível carregar',
-                          message: loadErrorText(snapshot.error),
-                          action: TextButton.icon(
-                            onPressed: _reload,
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Tentar novamente'),
-                          ),
+                      if (snapshot.hasData) _last = snapshot.data;
+                      final data = snapshot.data ?? _last;
+                      if (data == null) {
+                        if (snapshot.hasError) {
+                          return LoadErrorView(
+                            error: snapshot.error,
+                            onRetry: _reload,
+                          );
+                        }
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: AppSkeleton.cards(count: 2),
                         );
                       }
                       return _ProgramacoesBody(
-                        data: snapshot.requireData,
+                        data: data,
                         type: _type,
+                        loading:
+                            snapshot.connectionState != ConnectionState.done,
                         onRefresh: _reload,
                         onMonth: _go,
                       );
@@ -116,6 +118,27 @@ class _ProgramacoesScreenState extends ConsumerState<ProgramacoesScreen> {
               ],
             ),
     );
+  }
+
+  String _typeLabel(String type) =>
+      _types.firstWhere((t) => t.$1 == type, orElse: () => _types.first).$2;
+
+  Future<void> _pickType() async {
+    final picked = await showAppSheet<String>(
+      context,
+      title: 'Programação',
+      builder: (ctx) => Column(
+        children: [
+          for (final (key, label) in _types)
+            AppSheetItem(
+              label: label,
+              selected: _type == key,
+              onTap: () => Navigator.of(ctx).pop(key),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) _setType(picked);
   }
 
   // `async`: erro síncrono vira Future com erro, mostrado pelo FutureBuilder.
@@ -150,16 +173,59 @@ class _ProgramacoesScreenState extends ConsumerState<ProgramacoesScreen> {
   }
 }
 
+class _TypeButton extends StatelessWidget {
+  const _TypeButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(20),
+    onTap: onTap,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Container(
+        padding: const EdgeInsets.only(left: 14, right: 10),
+        height: 40,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.borderStrong),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(width: 4),
+            const AppIcon(
+              AppIcons.chevronBaixo,
+              size: 18,
+              color: AppColors.primary,
+              strokeWidth: 2.2,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class _ProgramacoesBody extends StatelessWidget {
   const _ProgramacoesBody({
     required this.data,
     required this.type,
+    required this.loading,
     required this.onRefresh,
     required this.onMonth,
   });
 
   final ProgramacoesMonth data;
   final String type;
+  final bool loading;
   final Future<void> Function() onRefresh;
   final ValueChanged<String> onMonth;
 
@@ -172,6 +238,7 @@ class _ProgramacoesBody extends StatelessWidget {
         next: data.nextMonth,
         onMonth: onMonth,
       ),
+      if (loading) const LinearProgressIndicator(minHeight: 2),
     ];
     if (type == 'ava') {
       if (data.ava.isEmpty) {
@@ -181,10 +248,18 @@ class _ProgramacoesBody extends StatelessWidget {
     } else if (type == 'limpeza') {
       if (data.cleaning.isEmpty) {
         children.add(const _EmptyInline('Nenhuma escala de limpeza neste mês'));
+      } else {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: AppListCard(
+              children: [
+                for (final entry in data.cleaning) _CleaningTile(entry: entry),
+              ],
+            ),
+          ),
+        );
       }
-      children.addAll(
-        data.cleaning.map((entry) => _CleaningTile(entry: entry)),
-      );
     } else {
       if (data.meetings.isEmpty) {
         children.add(
@@ -199,7 +274,7 @@ class _ProgramacoesBody extends StatelessWidget {
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
         children: children,
       ),
     );
@@ -212,24 +287,12 @@ class _EmptyInline extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 32),
-    child: Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.event_busy_outlined,
-            size: 36,
-            color: Theme.of(context).colorScheme.outline,
-          ),
-          const SizedBox(height: 8),
-          Text(text, textAlign: TextAlign.center),
-        ],
-      ),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      AppEmpty(message: text, icon: AppIcons.calendario);
 }
+
+String _capitalized(String text) =>
+    text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 
 String _dateText(String? iso) {
   final date = parseIsoDate(iso);
@@ -248,10 +311,18 @@ class _AssignmentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final a = assignment;
     final label = a.label ?? a.role;
-    final room = a.displayRoom;
+    final roomName = a.displayRoom;
+    // "Dirigente da Sala B" já diz a sala: sem repetir no chip.
+    final room =
+        showLabel &&
+            label != null &&
+            roomName != null &&
+            label.toLowerCase().contains(roomName.toLowerCase())
+        ? null
+        : roomName;
     final person = a.displayPerson;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -265,8 +336,8 @@ class _AssignmentRow extends StatelessWidget {
                   Text(
                     label,
                     style: const TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 12.5,
+                      color: AppColors.inkWeak,
+                      fontSize: 13,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -276,7 +347,7 @@ class _AssignmentRow extends StatelessWidget {
           if (person == null)
             const Text(
               'Sem designação',
-              style: TextStyle(color: AppColors.gray, fontSize: 13),
+              style: TextStyle(color: AppColors.inkWeak, fontSize: 13.5),
             )
           else
             Text.rich(
@@ -294,7 +365,7 @@ class _AssignmentRow extends StatelessWidget {
                     TextSpan(
                       text: ' + ${a.displaySecond}',
                       style: const TextStyle(
-                        color: AppColors.muted,
+                        color: AppColors.inkMid,
                         fontWeight: FontWeight.w500,
                         fontSize: 15,
                       ),
@@ -315,10 +386,7 @@ class _MeetingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
+    const muted = TextStyle(fontSize: 13.5, color: AppColors.inkMid);
     final groups = <String, List<ProgramacaoPart>>{};
     final titles = <String, String?>{};
     for (final part in meeting.parts) {
@@ -327,20 +395,21 @@ class _MeetingCard extends StatelessWidget {
       titles.putIfAbsent(key, () => part.section);
     }
     final general = meeting.generalAssignments;
+    final starts = _startTimes(meeting);
 
-    return Card(
-      margin: const EdgeInsets.only(top: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _MeetingHeader(meeting: meeting),
             if (meeting.event != null) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
                 meeting.event!,
-                style: theme.textTheme.bodyMedium?.copyWith(
+                style: const TextStyle(
+                  fontSize: 15,
                   color: AppColors.primary,
                   fontWeight: FontWeight.w700,
                 ),
@@ -359,9 +428,9 @@ class _MeetingCard extends StatelessWidget {
             if (meeting.specialStructure != null)
               Text(meeting.specialStructure!, style: muted),
             if (!meeting.textbookAvailable)
-              Text('Apostila ainda não disponível', style: muted),
+              const Text('Apostila ainda não disponível', style: muted),
             if (general.isNotEmpty) ...[
-              const Divider(height: 20),
+              const Divider(height: 22, color: AppColors.border),
               for (final a in general) _AssignmentRow(a),
             ],
             for (final entry in groups.entries)
@@ -369,13 +438,16 @@ class _MeetingCard extends StatelessWidget {
                 section: titles[entry.key],
                 parts: entry.value,
                 meeting: meeting,
+                starts: starts,
               ),
             if (meeting.outsideTalks.isNotEmpty) ...[
-              const Divider(height: 28),
-              Text(
+              const Divider(height: 28, color: AppColors.border),
+              const Text(
                 'Discursos fora',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: theme.colorScheme.primary,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
                 ),
               ),
               for (final talk in meeting.outsideTalks)
@@ -398,6 +470,29 @@ class _MeetingCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Horário de cada parte (id -> "19:35"): hora da reunião somada aos minutos
+/// das partes anteriores do salão principal. Só aparece enquanto todas as
+/// partes até ali têm minutos, para nunca mostrar hora chutada.
+Map<int, String> _startTimes(ProgramacaoMeeting meeting) {
+  final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(meeting.time ?? '');
+  if (m == null) return const {};
+  var minute = int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+  final result = <int, String>{};
+  for (final part in meeting.parts) {
+    final room = normalizeSectionKey(part.room);
+    if (room.isNotEmpty && room != 'principal' && room != 'sala_principal') {
+      continue;
+    }
+    final minutes = part.minutes;
+    if (minutes == null) break;
+    final h = (minute ~/ 60) % 24;
+    result[part.id] =
+        '${'$h'.padLeft(2, '0')}:${'${minute % 60}'.padLeft(2, '0')}';
+    minute += minutes;
+  }
+  return result;
 }
 
 const _monthAbbr = [
@@ -427,47 +522,39 @@ class _MeetingHeader extends StatelessWidget {
     final title = type.contains('fim') || type.contains('weekend')
         ? 'Fim de semana'
         : 'Meio de semana';
+    const small = TextStyle(
+      color: AppColors.inkWeak,
+      fontSize: 11,
+      fontWeight: FontWeight.w800,
+    );
     return Row(
       children: [
-        if (date != null)
+        if (date != null) ...[
           Container(
-            width: 54,
+            width: 56,
             padding: const EdgeInsets.symmetric(vertical: 6),
             decoration: BoxDecoration(
-              color: AppColors.graySoft,
+              color: AppColors.primarySoft,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
               children: [
-                Text(
-                  weekdayAbbr(date),
-                  style: const TextStyle(
-                    color: AppColors.muted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+                Text(weekdayAbbr(date), style: small),
                 Text(
                   '${date.day}'.padLeft(2, '0'),
                   style: const TextStyle(
-                    color: AppColors.ink,
+                    color: AppColors.primary,
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
                     height: 1.1,
                   ),
                 ),
-                Text(
-                  _monthAbbr[date.month - 1],
-                  style: const TextStyle(
-                    color: AppColors.muted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+                Text(_monthAbbr[date.month - 1], style: small),
               ],
             ),
           ),
-        const SizedBox(width: 12),
+          const SizedBox(width: 12),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,7 +571,8 @@ class _MeetingHeader extends StatelessWidget {
                 Text(
                   meeting.time!,
                   style: const TextStyle(
-                    color: AppColors.muted,
+                    color: AppColors.inkMid,
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -501,35 +589,45 @@ class _SectionBlock extends StatelessWidget {
     required this.section,
     required this.parts,
     required this.meeting,
+    required this.starts,
   });
 
   final String? section;
   final List<ProgramacaoPart> parts;
   final ProgramacaoMeeting meeting;
+  final Map<int, String> starts;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final color = sectionColor(section);
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.only(top: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: color,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
-              sectionTitle(section),
-              style: theme.textTheme.labelLarge?.copyWith(color: Colors.white),
+              _capitalized(sectionTitle(section)),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           for (final part in parts)
-            _PartRow(part: part, meeting: meeting, color: color),
+            _PartRow(
+              part: part,
+              meeting: meeting,
+              color: color,
+              start: starts[part.id],
+            ),
         ],
       ),
     );
@@ -541,27 +639,55 @@ class _PartRow extends StatelessWidget {
     required this.part,
     required this.meeting,
     required this.color,
+    this.start,
   });
 
   final ProgramacaoPart part;
   final ProgramacaoMeeting meeting;
   final Color color;
+  final String? start;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final assignments = meeting.assignmentsFor(part.id);
     final title = [
       if (part.number != null) '${part.number}.',
       if (part.title.isNotEmpty) part.title else 'Parte',
-      if (part.minutes != null) '(${part.minutes} min)',
     ].join(' ');
+    const muted = TextStyle(fontSize: 13.5, color: AppColors.inkMid);
     return Padding(
-      padding: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.only(top: 12),
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            SizedBox(
+              // Cresce com o texto do sistema para a hora não bater na barra.
+              width: 8 + 46 * MediaQuery.textScalerOf(context).scale(1),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (start != null)
+                    Text(
+                      start!,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  if (part.minutes != null)
+                    Text(
+                      '${part.minutes} min',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.inkWeak,
+                      ),
+                    ),
+                ],
+              ),
+            ),
             Container(
               width: 3,
               margin: const EdgeInsets.only(right: 10),
@@ -574,28 +700,30 @@ class _PartRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: theme.textTheme.bodyMedium),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      height: 1.25,
+                    ),
+                  ),
                   if (part.songNumber != null)
                     Text(
                       'Cântico ${part.songNumber}'
                       '${part.songTitle == null ? '' : ' · ${part.songTitle}'}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                      style: muted,
                     ),
-                  if (part.info != null)
-                    Text(
-                      part.info!,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                  if (part.info != null) Text(part.info!, style: muted),
                   if (assignments.isEmpty)
                     const Padding(
                       padding: EdgeInsets.only(top: 4),
                       child: Text(
                         'Sem designação',
-                        style: TextStyle(color: AppColors.gray, fontSize: 13),
+                        style: TextStyle(
+                          color: AppColors.inkWeak,
+                          fontSize: 13.5,
+                        ),
                       ),
                     )
                   else
@@ -618,29 +746,26 @@ class _AvaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      margin: const EdgeInsets.only(top: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_dateText(day.date), style: theme.textTheme.titleMedium),
+            Text(
+              _dateText(day.date),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
             if (day.meetingType != null)
               Text(
                 day.meetingType!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
               ),
-            const Divider(height: 20),
+            const Divider(height: 20, color: AppColors.border),
             if (day.assignments.isEmpty)
-              Text(
+              const Text(
                 'Sem designações',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.outline,
-                ),
+                style: TextStyle(fontSize: 14, color: AppColors.inkWeak),
               )
             else
               for (final a in day.assignments) _AssignmentRow(a),
@@ -663,24 +788,17 @@ class _CleaningTile extends StatelessWidget {
       if (entry.day != null) entry.day!,
       if (entry.slot != null) entry.slot!,
     ].join(' · ');
-    return Card(
-      margin: const EdgeInsets.only(top: 12),
-      child: ListTile(
-        leading: const Icon(Icons.cleaning_services_outlined),
-        title: Text(
-          entry.label ?? 'Limpeza',
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        subtitle: Text(
-          [
-            if (when.isNotEmpty) when,
-            if (entry.responsible != null)
-              titleCaseName(entry.responsible!)
-            else
-              'Sem responsável',
-          ].join('\n'),
-        ),
-      ),
+    return AppListRow(
+      icon: AppIcons.calendario,
+      iconTone: AppStatusTone.blue,
+      title: entry.label ?? 'Limpeza',
+      subtitle: [
+        if (when.isNotEmpty) when,
+        if (entry.responsible != null)
+          titleCaseName(entry.responsible!)
+        else
+          'Sem responsável',
+      ].join('\n'),
     );
   }
 }

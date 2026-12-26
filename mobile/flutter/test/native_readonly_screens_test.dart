@@ -3,12 +3,13 @@ import 'package:cartas/models/field_locations.dart';
 import 'package:cartas/models/programacoes.dart';
 import 'package:cartas/screens/cart_screen.dart';
 import 'package:cartas/screens/field_locations_screen.dart';
-import 'package:cartas/screens/map_screen.dart';
 import 'package:cartas/screens/programacoes_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/shell_harness.dart';
 
 Map<String, dynamic> _programacoesJson({bool empty = false}) => {
   'type': 'reunioes',
@@ -85,7 +86,7 @@ Map<String, dynamic> _programacoesJson({bool empty = false}) => {
                 'id': 103,
                 'part_id': 11,
                 'label': 'Estudante',
-                'room': 'Sala B',
+                'room': 'sala_b',
                 'person': 'MARTA T. DE EXEMPLO',
                 'second_person': 'RUTE MODELO J. DA SILVA',
                 'order': 2,
@@ -286,43 +287,23 @@ void main() {
         canViewFieldOutings: allowed,
         selectedCongregationId: 17,
       );
-      await tester.pumpWidget(
-        ProviderScope(
-          key: ValueKey(allowed),
-          overrides: [
-            mobileAppControllerProvider.overrideWith(() => _Fake(state)),
-          ],
-          child: MaterialApp(
-            theme: ThemeData(platform: TargetPlatform.android),
-            home: Consumer(
-              builder: (context, ref, child) => ref
-                  .watch(mobileAppControllerProvider)
-                  .when(
-                    data: (_) => const Scaffold(body: MapScreen()),
-                    error: (e, s) => Text('$e'),
-                    loading: () => const SizedBox.shrink(),
-                  ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('Conta'));
+      await tester.pumpWidget(shellHarness(_Fake(state)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('aba-modulos')));
       // A aba Campo (montada no IndexedStack quando permitida) mantém um
       // indicador de carregamento animado enquanto o calendário não chega;
       // pumpAndSettle nunca terminaria, então avançamos tempo fixo.
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.text('Pessoas'), findsOneWidget);
-      expect(
-        find.text('Programações'),
-        allowed ? findsOneWidget : findsNothing,
-      );
-      expect(find.text('Carrinho'), allowed ? findsOneWidget : findsNothing);
-      expect(
-        find.text('Locais de campo'),
-        allowed ? findsOneWidget : findsNothing,
-      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('modulo-pessoas')), findsOneWidget);
+      for (final m in ['reunioes', 'carrinho', 'casa']) {
+        expect(
+          find.byKey(ValueKey('modulo-$m')),
+          allowed ? findsOneWidget : findsNothing,
+          reason: m,
+        );
+      }
     }
   });
 
@@ -339,7 +320,7 @@ void main() {
     await tester.pumpWidget(_app(fake, const ProgramacoesScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('novembro de 2026'), findsOneWidget);
+    expect(find.text('Novembro de 2026'), findsOneWidget);
     expect(find.text('Tesouros da Palavra de Deus'), findsOneWidget);
     expect(find.text('Faça seu melhor no ministério'), findsOneWidget);
     expect(find.text('Nossa Vida Cristã'), findsOneWidget);
@@ -365,6 +346,10 @@ void main() {
     expect(presidente, lessThan(joias));
 
     await tester.tap(find.byTooltip('Próximo mês'));
+    await tester.pumpAndSettle();
+    // Fora de um módulo o tipo se troca numa folha, sem abas.
+    expect(find.byType(ChoiceChip), findsNothing);
+    await tester.tap(find.text('Meio de semana').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('AVA'));
     await tester.pumpAndSettle();
@@ -393,7 +378,7 @@ void main() {
       _app(_Fake(state, fail: true), const ProgramacoesScreen()),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Tentar novamente'), findsOneWidget);
+    expect(find.text('Tentar de novo'), findsOneWidget);
   });
 
   testWidgets('cart shows shifts and signups', (tester) async {
@@ -427,7 +412,7 @@ void main() {
     await tester.pumpWidget(_app(fake, const CartScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('novembro de 2026'), findsOneWidget);
+    expect(find.text('Novembro de 2026'), findsOneWidget);
     // Bloco do dia: "QUI 12", medidor e feriado em chip.
     expect(find.text('QUI'), findsOneWidget);
     expect(find.text('12'), findsOneWidget);
@@ -439,7 +424,7 @@ void main() {
     // Só uma pessoa em turno de duas vagas: chip âmbar "vaga".
     expect(find.text('vaga'), findsOneWidget);
     // Dia ainda fechado mostra quando abre.
-    expect(find.text('Abre em sex, 20 nov'), findsOneWidget);
+    expect(find.text('Abre em Sex, 20 nov'), findsOneWidget);
 
     await tester.tap(find.text('Minhas marcações'));
     await tester.pumpAndSettle();
@@ -526,7 +511,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Tentar novamente'), findsOneWidget);
+    expect(find.text('Tentar de novo'), findsOneWidget);
   });
 
   testWidgets('field locations list shows inactive and manage action', (
@@ -560,8 +545,12 @@ void main() {
     expect(find.text('Salão do Reino'), findsOneWidget);
     expect(find.text('Praça Velha'), findsOneWidget);
     expect(find.text('Desativado'), findsOneWidget);
-    expect(find.text('Novo local'), findsOneWidget);
-    expect(find.byTooltip('Editar local'), findsNWidgets(2));
+    expect(find.byTooltip('Novo local'), findsOneWidget);
+    await tester.tap(find.text('Salão do Reino'));
+    await tester.pumpAndSettle();
+    expect(find.text('Editar local'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     await tester.pumpWidget(
       _app(
@@ -576,8 +565,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Novo local'), findsNothing);
-    expect(find.byTooltip('Editar local'), findsNothing);
+    expect(find.byTooltip('Novo local'), findsNothing);
+    await tester.tap(find.text('Salão do Reino'));
+    await tester.pumpAndSettle();
+    expect(find.text('Editar local'), findsNothing);
   });
 
   testWidgets('field locations empty and error states', (tester) async {
@@ -592,12 +583,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Nenhum local cadastrado'), findsOneWidget);
+    expect(find.textContaining('Nenhum local cadastrado'), findsOneWidget);
 
     await tester.pumpWidget(
       _app(_Fake(state, fail: true), const FieldLocationsScreen()),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Tentar novamente'), findsOneWidget);
+    expect(find.text('Tentar de novo'), findsOneWidget);
   });
 }

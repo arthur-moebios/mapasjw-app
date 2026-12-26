@@ -136,7 +136,10 @@ String womenOnlyLabel(int count) => count <= 1 ? 'sozinha' : '$count mulheres';
 /// Turnos só com mulheres nos dias do período (só dias do mês exibido).
 int countWomenOnlyShifts(Iterable<CartDay> days) => days
     .where((day) => day.inMonth)
-    .fold(0, (sum, day) => sum + day.shifts.where((s) => s.womenOnly > 0).length);
+    .fold(
+      0,
+      (sum, day) => sum + day.shifts.where((s) => s.womenOnly > 0).length,
+    );
 
 /// A chave "Só mulheres" (liga/desliga) e o recorte "Mostrar só esses".
 ///

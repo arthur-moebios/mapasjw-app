@@ -268,19 +268,22 @@ const _monthsLong = [
   'dezembro',
 ];
 
-/// "qua, 11 nov" (data curta por extenso).
+String _capital(String t) =>
+    t.isEmpty ? t : t[0].toUpperCase() + t.substring(1);
+
+/// "Qua, 11 nov" (data curta por extenso).
 String shortDateLabel(DateTime date) =>
-    '${_weekdays[date.weekday - 1].substring(0, 3)}, ${date.day} ${_monthsShort[date.month - 1]}';
+    '${_capital(_weekdays[date.weekday - 1].substring(0, 3))}, ${date.day} ${_monthsShort[date.month - 1]}';
 
-/// "quarta-feira, 11 de novembro de 2026".
+/// "Quarta-feira, 11 de novembro de 2026".
 String longDateLabel(DateTime date) =>
-    '${_weekdays[date.weekday - 1]}, ${date.day} de ${_monthsLong[date.month - 1]} de ${date.year}';
+    '${_capital(_weekdays[date.weekday - 1])}, ${date.day} de ${_monthsLong[date.month - 1]} de ${date.year}';
 
-/// "novembro de 2026" a partir de "2026-11".
+/// "Novembro de 2026" a partir de "2026-11".
 String monthLabel(String month) {
   final date = parseIsoDate('$month-01');
   if (date == null) return month;
-  return '${_monthsLong[date.month - 1]} de ${date.year}';
+  return '${_capital(_monthsLong[date.month - 1])} de ${date.year}';
 }
 
 /// m:ss (ou h:mm:ss); a diferença leva sinal. null vira "—".

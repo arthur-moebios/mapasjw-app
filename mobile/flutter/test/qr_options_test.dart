@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/models/publication_citation.dart';
 import 'package:cartas/screens/apartment_status_wizard_sheet.dart';
+import 'package:cartas/ui/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -184,6 +185,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Gerar QR'), findsOneWidget);
+      await tester.ensureVisible(find.text('Gerar QR'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Gerar QR'));
       await tester.pumpAndSettle();
 
@@ -212,12 +215,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('Gerar QR'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Gerar QR'));
       await tester.pumpAndSettle();
       expect(find.text('Qual publicação no QR?'), findsOneWidget);
       await tester.tap(
         find.descendant(
-          of: find.byType(ListTile),
+          of: find.byType(AppListRow),
           matching: find.text('Outra'),
         ),
       );

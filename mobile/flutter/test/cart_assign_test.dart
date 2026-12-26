@@ -23,7 +23,7 @@ Map<String, dynamic> _dayJson({
       'shifts': [
         {
           'spot_id': 1,
-          'spot': 'Mirante 01',
+          'spot': 'Pátio 01',
           'start': '08:30',
           'end': '10:30',
           'capacity': 2,
@@ -180,7 +180,7 @@ class _Fake extends MobileAppController {
         'month': '2026-12',
         'has_shifts': true,
         'spots': [
-          {'id': 1, 'name': 'Mirante 01', 'type': 'tpe'},
+          {'id': 1, 'name': 'Pátio 01', 'type': 'tpe'},
         ],
         'days': [
           {
@@ -191,7 +191,7 @@ class _Fake extends MobileAppController {
               {
                 'key': 'a',
                 'spot_id': 1,
-                'spot': 'Mirante 01',
+                'spot': 'Pátio 01',
                 'type': 'tpe',
                 'date': '2026-12-05',
                 'start': '08:30',
@@ -551,7 +551,7 @@ void main() {
       expect(find.text('0/4'), findsWidgets);
       expect(find.text('1/4'), findsOneWidget);
       expect(find.text('08:30–10:30'), findsOneWidget);
-      expect(find.text('MIRANTE 01'), findsOneWidget);
+      expect(find.text('PÁTIO 01'), findsOneWidget);
       expect(find.text('2 vagas'), findsOneWidget);
       expect(find.text('Adicionar'), findsOneWidget);
     });
@@ -668,7 +668,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Remover Clara Maria Teste Modelo?'), findsOneWidget);
       expect(fake.removed, isEmpty);
-      await tester.tap(find.widgetWithText(TextButton, 'Remover'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Remover'));
       await tester.pumpAndSettle();
 
       expect(fake.removed, [11]);

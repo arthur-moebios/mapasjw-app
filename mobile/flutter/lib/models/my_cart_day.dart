@@ -74,7 +74,9 @@ MyCartFailureKind classifyMyCartFailure(int? status, String? code) {
     case 'not_today':
       return MyCartFailureKind.outOfShift;
     case 'not_found':
-      return status == 404 ? MyCartFailureKind.other : MyCartFailureKind.notFound;
+      return status == 404
+          ? MyCartFailureKind.other
+          : MyCartFailureKind.notFound;
   }
   if (status == 401) return MyCartFailureKind.unauthenticated;
   if (status == 429) return MyCartFailureKind.tooManyAttempts;
@@ -117,9 +119,9 @@ class MyCartAccessResult {
       congregation: congregation is Map
           ? MyCartCongregation.fromJson(Map<String, dynamic>.from(congregation))
           : null,
-      congregations: _maps(
-        json['congregations'],
-      ).map(MyCartCongregation.fromJson).toList(growable: false),
+      congregations: _maps(json['congregations'])
+          .map(MyCartCongregation.fromJson)
+          .toList(growable: false),
     );
   }
 
@@ -164,26 +166,168 @@ class MyCartLinkResult {
 }
 
 class MyCartSpot {
-  const MyCartSpot({required this.id, this.name = '', this.address});
+  const MyCartSpot({
+    required this.id,
+    this.name = '',
+    this.address,
+    this.lat,
+    this.lng,
+  });
 
   factory MyCartSpot.fromJson(Map<String, dynamic> json) => MyCartSpot(
     id: _int(json['id']),
     name: _text(json['name']) ?? 'Ponto do carrinho',
     address: _text(json['address']),
+    lat: json['lat'] is num ? (json['lat'] as num).toDouble() : null,
+    lng: json['lng'] is num ? (json['lng'] as num).toDouble() : null,
   );
 
   final int id;
   final String name;
   final String? address;
+
+  /// Posição do ponto, quando o servidor a envia.
+  final double? lat;
+  final double? lng;
+
+  bool get hasPosition => lat != null && lng != null;
 }
 
-class MyCartUpcoming {
-  const MyCartUpcoming({
-    required this.date,
+/// Resposta de presença do próprio turno: `answer` é `presente`, `falta`,
+/// `sem_trabalho` ou nulo (ainda sem resposta).
+class MyCartPresence {
+  const MyCartPresence({this.canAnswer = false, this.answer, this.label = ''});
+
+  factory MyCartPresence.fromJson(Map<String, dynamic> json) => MyCartPresence(
+    canAnswer: json['can_answer'] == true,
+    answer: _text(json['answer']),
+    label: _text(json['label']) ?? '',
+  );
+
+  final bool canAnswer;
+  final String? answer;
+  final String label;
+}
+
+/// Turno já iniciado, sem resposta de presença (`to_confirm`).
+class MyCartToConfirm {
+  const MyCartToConfirm({
+    required this.shiftId,
+    this.date = '',
     this.start,
     this.end,
     this.spot,
+    this.presence = const MyCartPresence(),
   });
+
+  factory MyCartToConfirm.fromJson(Map<String, dynamic> json) =>
+      MyCartToConfirm(
+        shiftId: _int(json['shift_id']),
+        date: _text(json['date']) ?? '',
+        start: _text(json['start']),
+        end: _text(json['end']),
+        spot: json['spot'] is Map
+            ? MyCartSpot.fromJson(_map(json['spot']))
+            : null,
+        presence: MyCartPresence.fromJson(_map(json['presence'])),
+      );
+
+  final int shiftId;
+  final String date;
+  final String? start;
+  final String? end;
+  final MyCartSpot? spot;
+  final MyCartPresence presence;
+
+  /// "sex, 25 dez · 08:30–10:30".
+  String get whenLabel {
+    final parsed = parseIsoDate(date);
+    final range = [?start, ?end].join('–');
+    return [
+      if (parsed != null) shortDateLabel(parsed) else date,
+      if (range.isNotEmpty) range,
+    ].join(' · ');
+  }
+}
+
+/// Ausência avisada pela pessoa ("Vou estar ausente").
+class MyCartAbsence {
+  const MyCartAbsence({
+    required this.id,
+    this.from = '',
+    this.to = '',
+    this.label = '',
+    this.reason,
+  });
+
+  factory MyCartAbsence.fromJson(Map<String, dynamic> json) => MyCartAbsence(
+    id: _int(json['id']),
+    from: _text(json['from']) ?? '',
+    to: _text(json['to']) ?? '',
+    label: _text(json['label']) ?? '',
+    reason: _text(json['reason']),
+  );
+
+  final int id;
+  final String from;
+  final String to;
+  final String label;
+  final String? reason;
+
+  /// "25/12" ou "25/12 a 28/12".
+  String get periodLabel {
+    if (label.isNotEmpty) return label;
+    String br(String iso) {
+      final d = parseIsoDate(iso);
+      return d == null
+          ? iso
+          : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+    }
+
+    return from == to || to.isEmpty ? br(from) : '${br(from)} a ${br(to)}';
+  }
+}
+
+/// Resposta de `POST /my-cart/absences` (201).
+class MyCartAbsenceResult {
+  const MyCartAbsenceResult({
+    this.message,
+    this.released = 0,
+    this.absences = const [],
+  });
+
+  factory MyCartAbsenceResult.fromJson(Map<String, dynamic> json) =>
+      MyCartAbsenceResult(
+        message: _text(json['message']),
+        released: _int(json['released']),
+        absences: _maps(json['absences'])
+            .map(MyCartAbsence.fromJson)
+            .toList(growable: false),
+      );
+
+  final String? message;
+  final int released;
+  final List<MyCartAbsence> absences;
+}
+
+/// 409 `needs_confirm`: há turnos marcados no período; nada foi gravado.
+class MyCartAbsenceNeedsConfirm implements Exception {
+  const MyCartAbsenceNeedsConfirm(this.shifts, [this.message]);
+
+  factory MyCartAbsenceNeedsConfirm.fromJson(Map<String, dynamic> json) =>
+      MyCartAbsenceNeedsConfirm(
+        (json['shifts'] as List? ?? const []).whereType<String>().toList(
+          growable: false,
+        ),
+        _text(json['message']),
+      );
+
+  final List<String> shifts;
+  final String? message;
+}
+
+class MyCartUpcoming {
+  const MyCartUpcoming({required this.date, this.start, this.end, this.spot});
 
   factory MyCartUpcoming.fromJson(Map<String, dynamic> json) => MyCartUpcoming(
     date: _text(json['date']) ?? '',
@@ -220,6 +364,8 @@ class MyCartShift {
     this.mine = false,
     this.canRegister = false,
     this.deliveriesCount = 0,
+    this.shiftId,
+    this.presence,
     this.people = const [],
   });
 
@@ -231,9 +377,13 @@ class MyCartShift {
     mine: json['mine'] == true,
     canRegister: json['can_register'] == true,
     deliveriesCount: _int(json['deliveries_count']),
-    people: _maps(
-      json['people'],
-    ).map(MyCartShiftPerson.fromJson).toList(growable: false),
+    shiftId: _intOrNull(json['shift_id']),
+    presence: json['presence'] is Map
+        ? MyCartPresence.fromJson(_map(json['presence']))
+        : null,
+    people: _maps(json['people'])
+        .map(MyCartShiftPerson.fromJson)
+        .toList(growable: false),
   );
 
   final MyCartSpot? spot;
@@ -243,6 +393,12 @@ class MyCartShift {
   final bool mine;
   final bool canRegister;
   final int deliveriesCount;
+
+  /// Id do turno da própria pessoa (para a presença); nulo nos de outros.
+  final int? shiftId;
+
+  /// Presença do próprio turno; nula nos turnos de outras pessoas.
+  final MyCartPresence? presence;
   final List<MyCartShiftPerson> people;
 
   /// Companhia: todos os primeiros nomes, menos o da própria pessoa.
@@ -268,6 +424,9 @@ class MyCartDay {
     this.holiday,
     this.upcoming = const [],
     this.shifts = const [],
+    this.toConfirm = const [],
+    this.absences = const [],
+    this.canReportAbsence = false,
   });
 
   factory MyCartDay.fromJson(Map<String, dynamic> json) => MyCartDay(
@@ -282,12 +441,19 @@ class MyCartDay {
     previousDate: _text(json['previous_date']),
     nextDate: _text(json['next_date']),
     holiday: _text(json['holiday']),
-    upcoming: _maps(
-      json['upcoming'],
-    ).map(MyCartUpcoming.fromJson).toList(growable: false),
-    shifts: _maps(
-      json['shifts'],
-    ).map(MyCartShift.fromJson).toList(growable: false),
+    upcoming: _maps(json['upcoming'])
+        .map(MyCartUpcoming.fromJson)
+        .toList(growable: false),
+    shifts: _maps(json['shifts'])
+        .map(MyCartShift.fromJson)
+        .toList(growable: false),
+    toConfirm: _maps(json['to_confirm'])
+        .map(MyCartToConfirm.fromJson)
+        .toList(growable: false),
+    absences: _maps(json['absences'])
+        .map(MyCartAbsence.fromJson)
+        .toList(growable: false),
+    canReportAbsence: json['can_report_absence'] == true,
   );
 
   /// `token` (acesso só por telefone) ou `account` (conta ligada).
@@ -302,6 +468,13 @@ class MyCartDay {
   final String? holiday;
   final List<MyCartUpcoming> upcoming;
   final List<MyCartShift> shifts;
+
+  /// Turnos passados sem resposta de presença.
+  final List<MyCartToConfirm> toConfirm;
+  final List<MyCartAbsence> absences;
+
+  /// Só quem tem petição aprovada pode avisar ausência.
+  final bool canReportAbsence;
 
   bool get viaAccount => via == 'account';
 
@@ -404,15 +577,15 @@ class MyCartPoint {
   factory MyCartPoint.fromJson(Map<String, dynamic> json) => MyCartPoint(
     date: _text(json['date']) ?? '',
     spot: json['spot'] is Map ? MyCartSpot.fromJson(_map(json['spot'])) : null,
-    shifts: _maps(
-      json['shifts'],
-    ).map(MyCartPointShift.fromJson).toList(growable: false),
-    catalog: _maps(
-      json['catalog'],
-    ).map(MyCartCatalogItem.fromJson).toList(growable: false),
-    deliveries: _maps(
-      json['deliveries'],
-    ).map(MyCartDelivery.fromJson).toList(growable: false),
+    shifts: _maps(json['shifts'])
+        .map(MyCartPointShift.fromJson)
+        .toList(growable: false),
+    catalog: _maps(json['catalog'])
+        .map(MyCartCatalogItem.fromJson)
+        .toList(growable: false),
+    deliveries: _maps(json['deliveries'])
+        .map(MyCartDelivery.fromJson)
+        .toList(growable: false),
   );
 
   final String date;

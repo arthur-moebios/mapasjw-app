@@ -5,6 +5,8 @@ import '../data/mobile_api.dart';
 import '../models/apartment_status_wizard.dart';
 import '../models/mobile_models.dart';
 import '../models/publication_citation.dart';
+import '../ui/ui.dart';
+import 'letters_common.dart' show readableOnTint;
 import 'publication_citations_widgets.dart';
 
 class ApartmentStatusWizardSheet extends StatefulWidget {
@@ -129,8 +131,7 @@ class _ApartmentStatusWizardSheetState
     if (!mounted) return;
     setState(() => _isSaving = false);
     if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      showAppToast(context, error, tone: AppStatusTone.red);
       return;
     }
 
@@ -149,7 +150,11 @@ class _ApartmentStatusWizardSheetState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      showDragHandle: true,
+      showDragHandle: false,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
       builder: (context) => _ApartmentDetailsEditor(
         fields: fields,
         statuses: widget.detail.statuses,
@@ -163,26 +168,14 @@ class _ApartmentStatusWizardSheetState
   }
 
   Future<void> _clear() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Limpar este apartamento?'),
-        content: const Text(
-          'O status volta para “Não registrada” e os dados desta carta são apagados. Não dá para desfazer.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Limpar'),
-          ),
-        ],
-      ),
+    final confirmed = await AppDialog.confirm(
+      context,
+      title: 'Limpar este apartamento?',
+      message: 'O status volta para “Não registrada” e os dados desta carta são apagados. Não dá para desfazer.',
+      confirmLabel: 'Limpar',
+      destructive: true,
     );
-    if (confirmed == true && mounted) {
+    if (confirmed && mounted) {
       await _save(ApartmentWizardAction.clear);
     }
   }
@@ -194,13 +187,24 @@ class _ApartmentStatusWizardSheetState
     maxChildSize: 0.97,
     expand: false,
     builder: (context, scrollController) => Material(
-      color: Theme.of(context).colorScheme.surface,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      color: Colors.white,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
+          Center(
+            child: Container(
+              margin: const EdgeInsets.only(top: 10, bottom: 2),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.borderStrong,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 16, 8),
+            padding: const EdgeInsets.fromLTRB(20, 4, 8, 8),
             child: Row(
               children: [
                 Expanded(
@@ -210,14 +214,21 @@ class _ApartmentStatusWizardSheetState
                         : 'Apto ${_apartment.apartmentNumber}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.ink,
+                    ),
                   ),
                 ),
                 IconButton(
                   tooltip: 'Fechar',
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
+                  icon: const AppIcon(AppIcons.fechar, size: 20),
                 ),
               ],
             ),
@@ -232,7 +243,7 @@ class _ApartmentStatusWizardSheetState
           Expanded(
             child: ListView(
               controller: scrollController,
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
               children: [
                 ..._stepContents,
                 const SizedBox(height: 18),
@@ -415,21 +426,29 @@ class _ApartmentStatusWizardSheetState
     ].where((line) => line.trim().isNotEmpty).toList(growable: false);
 
     return Container(
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(18),
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.markunread_mailbox_outlined),
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: AppIcon(AppIcons.pino, size: 20, color: AppColors.primary),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               lines.join('\n'),
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(height: 1.45, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: 15,
+                height: 1.45,
+                fontWeight: FontWeight.w600,
+                color: AppColors.ink,
+              ),
             ),
           ),
         ],
@@ -440,17 +459,20 @@ class _ApartmentStatusWizardSheetState
   Widget get _historyContents => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
+      const Text(
         'Histórico cumulativo',
-        style: Theme.of(context).textTheme.titleSmall
-            ?.copyWith(fontWeight: FontWeight.w800),
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          color: AppColors.ink,
+        ),
       ),
       const SizedBox(height: 8),
       FutureBuilder<List<ApartmentDeliveryHistoryEntry>>(
         future: _history,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator();
+            return const AppSkeleton.lines(count: 2);
           }
           if (snapshot.hasError) {
             return const _MetadataBadge(
@@ -459,7 +481,10 @@ class _ApartmentStatusWizardSheetState
             );
           }
           if (snapshot.data?.isNotEmpty != true) {
-            return const Text('Nenhuma entrega anterior registrada.');
+            return const Text(
+              'Nenhuma entrega anterior registrada.',
+              style: TextStyle(fontSize: 14, color: AppColors.inkMid),
+            );
           }
 
           return Column(
@@ -489,77 +514,71 @@ class _ApartmentStatusWizardSheetState
     final canCorrect = _workflow.previousStatus(_apartment.status) != null;
     final canClear = _apartment.status != _workflow.emptyStatus;
 
+    Widget note(String text) => Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
+      ),
+    );
+
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          border: Border(
-            top: BorderSide(color: Theme.of(context).dividerColor),
-          ),
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: AppColors.border)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (primaryAction != null)
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _isSaving ? null : () => _save(primaryAction),
-                  icon: _isSaving
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check_rounded),
-                  label: Text(_isSaving ? 'Salvando…' : primaryLabel),
-                ),
+              AppButton.primary(
+                label: _isSaving ? 'Salvando…' : primaryLabel,
+                icon: AppIcons.check,
+                expand: true,
+                onPressed: _isSaving ? null : () => _save(primaryAction),
+                loading: false,
               ),
             if (primaryAction == null &&
                 _step == ApartmentWizardStep.write &&
                 _workflow.writtenStatus == null)
-              const Text(
-                'O fluxo de escrita não está configurado nesta campanha.',
-              ),
+              note('O fluxo de escrita não está configurado nesta campanha.'),
             if (primaryAction == null &&
                 _step == ApartmentWizardStep.envelope &&
                 _workflow.envelopedStatus == null)
-              const Text(
-                'O status de envelope não está configurado nesta campanha.',
-              ),
+              note('O status de envelope não está configurado nesta campanha.'),
             if (primaryAction == null &&
                 _step == ApartmentWizardStep.deliver &&
                 _canDeliver &&
                 _workflow.deliveredStatus == null)
-              const Text(
-                'O status de entrega não está configurado nesta campanha.',
-              ),
+              note('O status de entrega não está configurado nesta campanha.'),
             if (canCorrect || canClear || widget.detail.isManager) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 4,
                 children: [
                   if (canCorrect)
-                    TextButton.icon(
+                    AppButton.quiet(
+                      label: 'Corrigir',
+                      icon: AppIcons.lapis,
                       onPressed: _isSaving
                           ? null
                           : () => _save(ApartmentWizardAction.correct),
-                      icon: const Icon(Icons.undo_rounded),
-                      label: const Text('Corrigir'),
                     ),
                   if (canClear)
-                    TextButton.icon(
+                    AppButton.quiet(
+                      label: 'Limpar',
+                      icon: AppIcons.lixeira,
                       onPressed: _isSaving ? null : _clear,
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      label: const Text('Limpar'),
                     ),
                   if (widget.detail.isManager)
-                    TextButton.icon(
+                    AppButton.quiet(
+                      label: 'Detalhes / editar',
                       onPressed: _isSaving ? null : _editDetails,
-                      icon: const Icon(Icons.tune_rounded),
-                      label: const Text('Detalhes / editar'),
                     ),
                 ],
               ),
@@ -585,36 +604,99 @@ class _ApartmentStatusWizardSheetState
       return TextFormField(
         initialValue: value,
         onChanged: onChanged,
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-        ),
+        decoration: InputDecoration(labelText: label),
       );
     }
 
     final selected = names.contains(value) ? value : names.first;
-    return DropdownButtonFormField<String>(
-      initialValue: selected,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
-      items: names
-          .map(
-            (name) => DropdownMenuItem<String>(
-              value: name,
-              child: Text(
-                name == widget.detail.publisherName ? '$name (você)' : name,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          )
-          .toList(growable: false),
-      onChanged: (name) {
+    String shown(String name) =>
+        name == widget.detail.publisherName ? '$name (você)' : name;
+    return _PickerField(
+      label: label,
+      value: shown(selected),
+      onTap: () async {
+        final name = await showAppSheet<String>(
+          context,
+          title: label,
+          builder: (ctx) => AppSheetGroup(
+            children: [
+              for (final name in names)
+                AppSheetItem(
+                  label: shown(name),
+                  selected: name == selected,
+                  onTap: () => Navigator.of(ctx).pop(name),
+                ),
+            ],
+          ),
+        );
         if (name != null) onChanged(name);
       },
     );
   }
+}
+
+/// Campo que abre uma folha de escolha (no lugar do menu suspenso).
+class _PickerField extends StatelessWidget {
+  const _PickerField({
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: '$label: $value',
+    excludeSemantics: true,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.borderStrong),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkWeak,
+                    ),
+                  ),
+                  Text(
+                    value,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, color: AppColors.ink),
+                  ),
+                ],
+              ),
+            ),
+            const AppIcon(
+              AppIcons.chevronBaixo,
+              size: 20,
+              color: AppColors.arrow,
+              strokeWidth: 2,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _GenerateQrButton extends StatefulWidget {
@@ -637,28 +719,19 @@ class _GenerateQrButtonState extends State<_GenerateQrButton> {
 
   Future<QrOption?> _choose() async {
     if (widget.options.length == 1) return widget.options.first;
-    return showModalBottomSheet<QrOption>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const ListTile(
-              title: Text(
-                'Qual publicação no QR?',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+    return showAppSheet<QrOption>(
+      context,
+      title: 'Qual publicação no QR?',
+      builder: (ctx) => Column(
+        children: [
+          for (final option in widget.options)
+            AppListRow(
+              icon: AppIcons.qr,
+              title: option.label,
+              subtitle: option.subject.isEmpty ? null : option.subject,
+              onTap: () => Navigator.pop(ctx, option),
             ),
-            for (final option in widget.options)
-              ListTile(
-                leading: const Icon(Icons.qr_code_2_rounded),
-                title: Text(option.label),
-                subtitle: option.subject.isEmpty ? null : Text(option.subject),
-                onTap: () => Navigator.pop(context, option),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -694,22 +767,16 @@ class _GenerateQrButtonState extends State<_GenerateQrButton> {
 
   void _fail(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showAppToast(context, message, tone: AppStatusTone.red);
   }
 
   @override
   Widget build(BuildContext context) => Align(
     alignment: Alignment.centerLeft,
-    child: OutlinedButton.icon(
+    child: AppButton.secondary(
+      label: _busy ? 'Gerando QR…' : 'Gerar QR',
+      icon: AppIcons.qr,
       onPressed: _busy ? null : _run,
-      icon: _busy
-          ? const SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.qr_code_2_rounded),
-      label: Text(_busy ? 'Gerando QR…' : 'Gerar QR'),
     ),
   );
 }
@@ -739,20 +806,25 @@ class _StepBadge extends StatelessWidget {
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
+        color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(30),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 17, color: color),
+          Icon(icon, size: 17, color: readableOnTint(color)),
           const SizedBox(width: 7),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(color: color, fontWeight: FontWeight.w800),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: readableOnTint(color),
+              ),
+            ),
           ),
         ],
       ),
@@ -768,7 +840,7 @@ class _StepHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
     text,
-    style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.45),
+    style: const TextStyle(fontSize: 15, height: 1.45, color: AppColors.inkMid),
   );
 }
 
@@ -780,17 +852,22 @@ class _MetadataBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(14),
+      color: AppColors.background,
+      borderRadius: BorderRadius.circular(12),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 17),
+        Icon(icon, size: 18, color: AppColors.inkMid),
         const SizedBox(width: 8),
-        Flexible(child: Text(text)),
+        Flexible(
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: 14, color: AppColors.ink),
+          ),
+        ),
       ],
     ),
   );
@@ -806,17 +883,21 @@ class _CompletionCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      borderRadius: BorderRadius.circular(18),
+      color: AppColors.primarySoft,
+      borderRadius: BorderRadius.circular(14),
     ),
     child: Row(
       children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary),
+        Icon(icon, color: AppColors.primary),
         const SizedBox(width: 12),
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppColors.primary,
+            ),
           ),
         ),
       ],
@@ -838,7 +919,11 @@ class _DeliveryMethodTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CheckboxListTile(
     contentPadding: EdgeInsets.zero,
-    title: Text(title),
+    minTileHeight: 52,
+    title: Text(
+      title,
+      style: const TextStyle(fontSize: 16, color: AppColors.ink),
+    ),
     value: value,
     onChanged: (checked) => onChanged(checked ?? false),
     controlAffinity: ListTileControlAffinity.leading,
@@ -856,7 +941,6 @@ class _HistoryCard extends StatelessWidget {
       if (entry.deliveredBoxGuard) 'Caixa/Vigia',
       if (entry.deliveredDoormanMail) 'Porteiro/Correio',
     ];
-    final scheme = Theme.of(context).colorScheme;
     final statusLabel = entry.statusLabel?.trim() ?? '';
     final inProgressLabel = statusLabel.isEmpty
         ? 'Em andamento'
@@ -881,25 +965,29 @@ class _HistoryCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: entry.isCurrentCampaign
-            ? Theme.of(context).colorScheme.primaryContainer
-                  .withValues(alpha: 0.45)
-            : Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: Theme.of(context).dividerColor),
+            ? AppColors.primarySoft
+            : AppColors.background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             entry.campaign,
-            style: const TextStyle(fontWeight: FontWeight.w800),
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
           ),
           if (entry.inProgress) ...[
             const SizedBox(height: 5),
             Text(
               inProgressLabel,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.primary,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: AppColors.primary,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -908,7 +996,11 @@ class _HistoryCard extends StatelessWidget {
             const SizedBox(height: 5),
             Text(
               lines.join(' · '),
-              style: Theme.of(context).textTheme.bodySmall,
+              style: const TextStyle(
+                fontSize: 13.5,
+                height: 1.35,
+                color: AppColors.inkMid,
+              ),
             ),
           ],
           if (entry.citations.isNotEmpty) ...[
@@ -986,7 +1078,7 @@ class _ApartmentDetailsEditorState extends State<_ApartmentDetailsEditor> {
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 8,
+        top: 14,
         bottom: MediaQuery.viewInsetsOf(context).bottom + 20,
       ),
       child: SizedBox(
@@ -994,31 +1086,47 @@ class _ApartmentDetailsEditorState extends State<_ApartmentDetailsEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Detalhes da carta',
-              style: Theme.of(context).textTheme.titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w800),
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink,
+              ),
             ),
             const SizedBox(height: 12),
             Expanded(
               child: ListView(
                 children: [
                   if (widget.statuses.isNotEmpty)
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedStatus,
-                      decoration: const InputDecoration(
-                        labelText: 'Status',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: widget.statuses
-                          .map(
-                            (status) => DropdownMenuItem(
-                              value: status.slug,
-                              child: Text(status.label),
-                            ),
+                    _PickerField(
+                      label: 'Status',
+                      value: widget.statuses
+                          .firstWhere(
+                            (status) => status.slug == selectedStatus,
+                            orElse: () => widget.statuses.first,
                           )
-                          .toList(growable: false),
-                      onChanged: (value) => _fields['status'] = value,
+                          .label,
+                      onTap: () async {
+                        final slug = await showAppSheet<String>(
+                          context,
+                          title: 'Status',
+                          builder: (ctx) => AppSheetGroup(
+                            children: [
+                              for (final status in widget.statuses)
+                                AppSheetItem(
+                                  label: status.label,
+                                  selected: status.slug == selectedStatus,
+                                  onTap: () =>
+                                      Navigator.of(ctx).pop(status.slug),
+                                ),
+                            ],
+                          ),
+                        );
+                        if (slug != null) {
+                          setState(() => _fields['status'] = slug);
+                        }
+                      },
                     ),
                   const SizedBox(height: 10),
                   _textField('Quem escreveu', 'written_by'),
@@ -1051,6 +1159,7 @@ class _ApartmentDetailsEditorState extends State<_ApartmentDetailsEditor> {
                   _textField('Observação', 'observacao', maxLines: 3),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
+                    minTileHeight: 52,
                     title: const Text('Caixa ou vigia'),
                     value: _fields['delivered_box_guard'] == true,
                     onChanged: (value) => setState(
@@ -1059,6 +1168,7 @@ class _ApartmentDetailsEditorState extends State<_ApartmentDetailsEditor> {
                   ),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
+                    minTileHeight: 52,
                     title: const Text('Porteiro ou correio'),
                     value: _fields['delivered_doorman_mail'] == true,
                     onChanged: (value) => setState(
@@ -1072,16 +1182,16 @@ class _ApartmentDetailsEditorState extends State<_ApartmentDetailsEditor> {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
+                  child: AppButton.secondary(
+                    label: 'Cancelar',
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancelar'),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: FilledButton(
+                  child: AppButton.primary(
+                    label: 'Salvar detalhes',
                     onPressed: () => Navigator.pop(context, _result()),
-                    child: const Text('Salvar detalhes'),
                   ),
                 ),
               ],
@@ -1097,10 +1207,7 @@ class _ApartmentDetailsEditorState extends State<_ApartmentDetailsEditor> {
     child: TextFormField(
       initialValue: _fields[key]?.toString() ?? '',
       maxLines: maxLines,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
+      decoration: InputDecoration(labelText: label),
       onChanged: (value) => _fields[key] = value.trim().isEmpty ? null : value,
     ),
   );

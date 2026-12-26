@@ -3,12 +3,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'screens/login_screen.dart';
-import 'screens/map_screen.dart';
 import 'screens/my_cart_day_screen.dart';
 import 'screens/pending_account_screen.dart';
 import 'services/route_tracking_service.dart';
 import 'state/mobile_app_controller.dart';
-import 'theme/app_colors.dart';
+import 'shell/app_shell.dart';
+import 'ui/ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -32,6 +32,13 @@ class MapasJwApp extends StatelessWidget {
       ],
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: MediaQuery.textScalerOf(context)
+              .clamp(maxScaleFactor: 1.3),
+        ),
+        child: child!,
+      ),
       home: const _AppGate(),
     );
   }
@@ -45,25 +52,17 @@ class _AppGate extends ConsumerWidget {
     final app = ref.watch(mobileAppControllerProvider);
 
     return app.when(
-      loading: () =>
-          const Scaffold(body: Center(child: CircularProgressIndicator())),
+      loading: () => const EntryFrame(
+        icon: AppIcons.mapa,
+        title: 'Mapas JW',
+        children: [AppSkeleton.lines(count: 3)],
+      ),
       error: (error, stackTrace) => Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.cloud_off_outlined, size: 42),
-                const SizedBox(height: 14),
-                const Text('Não foi possível abrir o Mapas JW.'),
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: () => ref.invalidate(mobileAppControllerProvider),
-                  child: const Text('Tentar novamente'),
-                ),
-              ],
-            ),
+        backgroundColor: AppColors.background,
+        body: SafeArea(
+          child: AppErrorState(
+            message: 'Não foi possível abrir o Mapas JW.',
+            onRetry: () => ref.invalidate(mobileAppControllerProvider),
           ),
         ),
       ),
@@ -75,8 +74,10 @@ class _AppGate extends ConsumerWidget {
         if (state.isCartDayOnly && !state.isAuthenticated) {
           return const MyCartDayScreen(restricted: true);
         }
+        // Sem rede e sem dados salvos: a sessão fica, só falta a conexão.
+        if (state.isConnectionLost) return ConnectionLostScreen(state: state);
         if (!state.isAuthenticated) return LoginScreen(state: state);
-        return const MapScreen();
+        return const AppShell();
       },
     );
   }

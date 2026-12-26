@@ -9,9 +9,9 @@ import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/screens/field_outings_screen.dart';
 import 'package:cartas/screens/login_screen.dart';
 import 'package:cartas/screens/map_point_sheets.dart';
-import 'package:cartas/screens/map_screen.dart';
-import 'package:cartas/screens/native_sections_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
+
+import 'support/shell_harness.dart';
 
 void main() {
   test('parses native territory designations from the mobile API', () {
@@ -131,45 +131,6 @@ void main() {
       expect(territory.polygonRings(), hasLength(2));
       expect(territory.contains(const LatLng(3.5, 3.5)), isTrue);
     });
-  });
-
-  test('parses the dashboard summary and its status colors', () {
-    final summary = MobileDashboardSummary.fromJson({
-      'generated_at': '2026-10-17T14:00:00-03:00',
-      'statistics': {
-        'letters': {
-          'campaign': {'name': 'Normal 2026', 'is_open': true},
-          'condominiums_count': 4,
-          'apartments_count': 120,
-          'delivered_count': 45,
-          'worked_count': 72,
-          'progress_percent': 38,
-          'statuses': [
-            {
-              'slug': 'ok',
-              'label': 'Entregue',
-              'color': '#22C55E',
-              'count': 45,
-              'counts_as_delivered': true,
-            },
-          ],
-        },
-        'territories': {
-          'total': 12,
-          'available': 7,
-          'in_progress': 3,
-          'completed': 2,
-        },
-        'street_cards': {'cards': 5, 'streets': 18, 'entrances': 9},
-      },
-    });
-
-    expect(summary.campaignName, 'Normal 2026');
-    expect(summary.deliveredCount, 45);
-    expect(summary.letterStatuses.single.countsAsDelivered, isTrue);
-    expect(summary.letterStatuses.single.color, const Color(0xFF22C55E));
-    expect(summary.completedTerritoriesCount, 2);
-    expect(summary.streetSegmentsCount, 18);
   });
 
   group('Field calendar API data', () {
@@ -542,6 +503,26 @@ void main() {
       expect(MobileApi.messageForError(error), 'Escolha o tipo do ponto.');
     });
 
+    test('the request limit speaks Portuguese', () {
+      DioException limited(Object? data) => DioException(
+        requestOptions: RequestOptions(path: '/mobile/home'),
+        response: Response<Object>(
+          requestOptions: RequestOptions(path: '/mobile/home'),
+          statusCode: 429,
+          data: data,
+        ),
+      );
+      expect(
+        MobileApi.messageForError(limited({'message': 'Too Many Attempts.'})),
+        contains('Espere um minuto'),
+      );
+      // Mensagem própria do servidor continua valendo.
+      expect(
+        MobileApi.messageForError(limited({'message': 'Tente às 10h.'})),
+        'Tente às 10h.',
+      );
+    });
+
     test('requests route history for the selected date and user', () async {
       RequestOptions? capturedRequest;
       final dio = Dio(BaseOptions(baseUrl: 'https://example.test/api'))
@@ -682,214 +663,6 @@ void main() {
     });
   });
 
-  testWidgets('dashboard shows today outings and reachable territory cards', (
-    tester,
-  ) async {
-    final openedStreetCardIds = <int>[];
-    final today = DateTime.now();
-    final todayDate =
-        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
-    final currentMonth =
-        '${today.year}-${today.month.toString().padLeft(2, '0')}';
-    final appState = MobileAppState(
-      selectedCongregationId: 1,
-      canViewStreetCards: true,
-      canViewFieldOutings: true,
-      streetCards: [
-        StreetCardSummary.fromJson({
-          'id': 22,
-          'code': 'R.14',
-          'name': 'Rua Principal',
-          'neighborhood': 'Centro',
-          'group': 'Centro',
-          'origin_territory_id': 14,
-          'streets_count': 1,
-          'entrances_count': 4,
-        }),
-      ],
-      fieldCalendar: FieldCalendarData.fromJson({
-        'month': currentMonth,
-        'outings': [
-          {
-            'id': 12,
-            'date': todayDate,
-            'time': '09:00',
-            'leader': 'Ana Silva',
-            'notes': '',
-            'all_groups': false,
-            'groups': [
-              {'id': 3, 'name': 'Centro', 'color': '#34745A'},
-            ],
-            'location': {
-              'id': 8,
-              'name': 'Praça Central',
-              'address': 'Rua Principal',
-              'maps_url': '',
-            },
-            'situation': {'slug': 'pendente', 'label': 'Pendente'},
-            'territory_cards': [
-              {'id': 14, 'code': 'T.14', 'name': 'Jardim Primavera'},
-            ],
-          },
-        ],
-        'patterns': [],
-        'locations': [],
-        'groups': [],
-        'leaders': [],
-        'permissions': {'can_manage': false, 'can_manage_locations': false},
-      }),
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          mobileAppControllerProvider.overrideWith(
-            () => _FakeMobileAppController(appState),
-          ),
-        ],
-        child: MaterialApp(
-          home: Consumer(
-            builder: (context, ref, child) => ref
-                .watch(mobileAppControllerProvider)
-                .when(
-                  data: (_) => DashboardScreen(
-                    onNavigate: (_) {},
-                    onOpenStreetCard: (card) =>
-                        openedStreetCardIds.add(card.id),
-                    onOpenCircuitOverview: () {},
-                  ),
-                  error: (error, stackTrace) => Text('$error'),
-                  loading: () => const SizedBox.shrink(),
-                ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Saídas de campo hoje'), findsOneWidget);
-    expect(find.text('09:00'), findsOneWidget);
-    expect(find.text('Praça Central'), findsOneWidget);
-    expect(find.text('T.14 · Jardim Primavera'), findsOneWidget);
-    expect(
-      find.text('Abrir cartão de rua · R.14 · Rua Principal'),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.text('Praça Central'));
-    await tester.pumpAndSettle();
-
-    expect(openedStreetCardIds, [22]);
-  });
-
-  testWidgets('dashboard asks which street card to open when several match', (
-    tester,
-  ) async {
-    final today = DateTime.now();
-    final month = '${today.year}-${today.month.toString().padLeft(2, '0')}';
-    final openedStreetCardIds = <int>[];
-    final appState = MobileAppState(
-      selectedCongregationId: 1,
-      canViewStreetCards: true,
-      canViewFieldOutings: true,
-      streetCards: [
-        StreetCardSummary(
-          id: 22,
-          code: 'R.14',
-          name: 'Rua Principal',
-          neighborhood: 'Centro',
-          group: 'Centro',
-          streetsCount: 1,
-          entrancesCount: 4,
-          originTerritoryId: 14,
-        ),
-        StreetCardSummary(
-          id: 23,
-          code: 'R.15',
-          name: 'Rua das Flores',
-          neighborhood: 'Centro',
-          group: 'Centro',
-          streetsCount: 2,
-          entrancesCount: 8,
-          originTerritoryId: 14,
-        ),
-      ],
-      fieldCalendar: FieldCalendarData(
-        month: month,
-        outings: [
-          FieldOuting(
-            id: 12,
-            date: today,
-            time: '09:00',
-            leader: 'Ana Silva',
-            notes: '',
-            allGroups: false,
-            groups: const [],
-            situation: 'pendente',
-            situationLabel: 'Pendente',
-            territoryCards: const [
-              FieldOutingTerritoryCard(
-                id: 14,
-                code: 'T.14',
-                name: 'Jardim Primavera',
-              ),
-            ],
-            location: const FieldLocation(
-              id: 8,
-              name: 'Praça Central',
-              address: 'Rua Principal',
-              mapsUrl: '',
-            ),
-          ),
-        ],
-        patterns: const [],
-        locations: const [],
-        groups: const [],
-        leaders: const [],
-        canManage: false,
-        canManageLocations: false,
-      ),
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          mobileAppControllerProvider.overrideWith(
-            () => _FakeMobileAppController(appState),
-          ),
-        ],
-        child: MaterialApp(
-          home: Consumer(
-            builder: (context, ref, child) => ref
-                .watch(mobileAppControllerProvider)
-                .when(
-                  data: (_) => DashboardScreen(
-                    onNavigate: (_) {},
-                    onOpenStreetCard: (card) =>
-                        openedStreetCardIds.add(card.id),
-                    onOpenCircuitOverview: () {},
-                  ),
-                  error: (error, stackTrace) => Text('$error'),
-                  loading: () => const SizedBox.shrink(),
-                ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Praça Central'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Escolha o cartão de rua'), findsOneWidget);
-    expect(find.text('R.14 · Rua Principal'), findsOneWidget);
-    expect(find.text('R.15 · Rua das Flores'), findsOneWidget);
-    await tester.tap(find.text('R.15 · Rua das Flores'));
-    await tester.pumpAndSettle();
-
-    expect(openedStreetCardIds, [23]);
-  });
-
   testWidgets('field outing shows its location, groups, map link, and cards', (
     tester,
   ) async {
@@ -963,55 +736,27 @@ void main() {
 
     expect(find.text('Praça Central'), findsOneWidget);
     expect(find.text('Rua Principal'), findsOneWidget);
-    expect(find.text('Ver no mapa'), findsOneWidget);
+    expect(find.text('Como chegar'), findsOneWidget);
     expect(find.text('Centro'), findsOneWidget);
     expect(find.text('T.14 · Jardim Primavera'), findsOneWidget);
   });
 
-  testWidgets(
-    'bottom navigation keeps every label visible with a short home label',
-    (tester) async {
-      final appState = MobileAppState(
-        selectedCongregationId: 1,
-        canViewFieldOutings: true,
-      );
+  testWidgets('a barra mostra os rótulos curtos de cada aba', (tester) async {
+    final appState = MobileAppState(
+      isAuthenticated: true,
+      selectedCongregationId: 1,
+      canViewFieldOutings: true,
+    );
+    await tester.pumpWidget(shellHarness(_FakeMobileAppController(appState)));
+    await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            mobileAppControllerProvider.overrideWith(
-              () => _FakeMobileAppController(appState),
-            ),
-          ],
-          child: MaterialApp(
-            home: Consumer(
-              builder: (context, ref, child) => ref
-                  .watch(mobileAppControllerProvider)
-                  .when(
-                    data: (_) => const MapScreen(),
-                    error: (error, stackTrace) => Text('$error'),
-                    loading: () => const SizedBox.shrink(),
-                  ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      final navigationBar = tester.widget<NavigationBar>(
-        find.byType(NavigationBar),
-      );
-      expect(
-        navigationBar.labelBehavior,
-        NavigationDestinationLabelBehavior.alwaysShow,
-      );
-      expect(
-        (navigationBar.destinations.first as NavigationDestination).label,
-        'Início',
-      );
-    },
-  );
+    for (final k in ['aba-inicio', 'aba-modulos', 'aba-conta']) {
+      expect(find.byKey(ValueKey(k)), findsOneWidget, reason: k);
+    }
+    expect(find.text('Início'), findsWidgets);
+    expect(find.text('Módulos'), findsWidgets);
+    expect(find.text('Conta'), findsWidgets);
+  });
 
   testWidgets('login explains when location permission is requested', (
     tester,
@@ -1065,8 +810,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Adicionar ponto'), findsOneWidget);
-    expect(find.text('Remover ponto'), findsNothing);
+    // O título "Adicionar ponto" agora fica na moldura da folha; aqui vale o
+    // local marcado e a ausência de "Apagar" num ponto novo.
+    expect(find.text('Ponto marcado no mapa'), findsOneWidget);
+    expect(find.byKey(const ValueKey('map-point-form-remove')), findsNothing);
     await tester.enterText(
       find.byKey(const ValueKey('map-point-title')),
       'Casa azul',

@@ -1,6 +1,5 @@
 import 'package:cartas/data/mobile_api.dart';
 import 'package:cartas/models/my_cart_day.dart';
-import 'package:cartas/screens/map_screen.dart';
 import 'package:cartas/screens/my_cart_day_screen.dart';
 import 'package:cartas/screens/my_cart_deliveries_screen.dart';
 import 'package:cartas/screens/my_cart_identify_screen.dart';
@@ -10,9 +9,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/shell_harness.dart';
+
 // Só nomes e telefones fictícios: o espelho deste app é público.
 
-DioException _error(int status, Object? body, [String path = '/mobile/my-cart']) {
+DioException _error(
+  int status,
+  Object? body, [
+  String path = '/mobile/my-cart',
+]) {
   final request = RequestOptions(path: path);
   return DioException(
     requestOptions: request,
@@ -261,7 +266,7 @@ void main() {
       expect(mine.includesMe, isTrue);
       expect(mine.companions, ['Joana']);
       expect(day.shifts.last.finished, isTrue);
-      expect(day.dateLabel, 'quarta-feira, 2 de dezembro de 2026');
+      expect(day.dateLabel, 'Quarta-feira, 2 de dezembro de 2026');
     });
 
     test('tolera JSON vazio e via account', () {
@@ -325,7 +330,10 @@ void main() {
       });
       expect(link.linked, isTrue);
       expect(link.firstName, 'Maria');
-      expect(MyCartLinkResult.fromJson(const {'linked': false}).linked, isFalse);
+      expect(
+        MyCartLinkResult.fromJson(const {'linked': false}).linked,
+        isFalse,
+      );
     });
 
     test('resumo do bootstrap: próximo turno e turno hoje', () {
@@ -339,7 +347,10 @@ void main() {
           'spot': 'Praça Central',
         },
       });
-      expect(summary.subtitle, 'Próximo turno: qui, 3 dez · 09:00 · Praça Central');
+      expect(
+        summary.subtitle,
+        'Próximo turno: Qui, 3 dez · 09:00 · Praça Central',
+      );
       // O ponto também pode chegar como objeto.
       final asObject = MyCartDaySummary.fromJson({
         'next_shift': {
@@ -373,7 +384,10 @@ void main() {
     test('classifica as falhas por status e code', () {
       MyCartFailureKind kind(int status, String? code) =>
           MobileApi.myCartFailure(
-            _error(status, code == null ? {'message': 'x'} : {'message': 'x', 'code': code}),
+            _error(
+              status,
+              code == null ? {'message': 'x'} : {'message': 'x', 'code': code},
+            ),
           );
       expect(kind(401, 'unauthenticated'), MyCartFailureKind.unauthenticated);
       expect(kind(401, 'token_invalid'), MyCartFailureKind.tokenInvalid);
@@ -419,7 +433,10 @@ void main() {
         'https://exemplo.test/capas/a.jpg',
       );
       expect(
-        resolveCoverUrl('https://cdn.exemplo.test/a.jpg', 'https://exemplo.test/api'),
+        resolveCoverUrl(
+          'https://cdn.exemplo.test/a.jpg',
+          'https://exemplo.test/api',
+        ),
         'https://cdn.exemplo.test/a.jpg',
       );
       expect(resolveCoverUrl(null, 'https://exemplo.test/api'), isNull);
@@ -430,7 +447,9 @@ void main() {
   });
 
   group('tela Meu dia', () {
-    testWidgets('mostra turnos, companhia e navega entre os dias', (tester) async {
+    testWidgets('mostra turnos, companhia e navega entre os dias', (
+      tester,
+    ) async {
       _bigScreen(tester);
       final fake = _Fake(
         const MobileAppState(),
@@ -475,7 +494,10 @@ void main() {
       expect(find.text('Voltar para hoje'), findsOneWidget);
       // Sem next_date o botão de avançar fica desligado.
       final next = tester.widget<IconButton>(
-        find.widgetWithIcon(IconButton, Icons.chevron_right_rounded).first,
+        find.ancestor(
+          of: find.byTooltip('Próximo dia'),
+          matching: find.byType(IconButton),
+        ),
       );
       expect(next.onPressed, isNull);
     });
@@ -515,7 +537,7 @@ void main() {
 
       expect(find.text('Não foi possível carregar'), findsOneWidget);
       expect(find.text('Falha no servidor.'), findsOneWidget);
-      expect(find.text('Tentar novamente'), findsOneWidget);
+      expect(find.text('Tentar de novo'), findsOneWidget);
     });
 
     testWidgets('modo restrito tem Sair com confirmação', (tester) async {
@@ -536,10 +558,7 @@ void main() {
       expect(fake.signedOut, isFalse);
 
       await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Sair'),
-        ),
+        find.descendant(of: find.byType(Dialog), matching: find.text('Sair')),
       );
       await tester.pumpAndSettle();
       expect(fake.signedOut, isTrue);
@@ -553,7 +572,10 @@ void main() {
       _bigScreen(tester);
       final fake = _Fake(const MobileAppState(), point: _pointJson());
       await tester.pumpWidget(
-        _app(fake, const MyCartDeliveriesScreen(pointId: 1, spotName: 'Praça Central')),
+        _app(
+          fake,
+          const MyCartDeliveriesScreen(pointId: 1, spotName: 'Praça Central'),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -563,7 +585,7 @@ void main() {
       expect(find.text('Observação de teste'), findsOneWidget);
       expect(find.text('por Joana'), findsOneWidget);
       // Só a entrega com can_edit tem menu de ações.
-      expect(find.byType(PopupMenuButton<String>), findsOneWidget);
+      expect(find.byTooltip('Opções'), findsOneWidget);
 
       final register = find.ancestor(
         of: find.text('Registrar'),
@@ -598,18 +620,21 @@ void main() {
       _bigScreen(tester);
       final fake = _Fake(const MobileAppState(), point: _pointJson());
       await tester.pumpWidget(
-        _app(fake, const MyCartDeliveriesScreen(pointId: 1, spotName: 'Praça Central')),
+        _app(
+          fake,
+          const MyCartDeliveriesScreen(pointId: 1, spotName: 'Praça Central'),
+        ),
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.tap(find.byTooltip('Opções'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Remover'));
       await tester.pumpAndSettle();
       expect(find.text('Remover entrega?'), findsOneWidget);
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(Dialog),
           matching: find.text('Remover'),
         ),
       );
@@ -627,7 +652,10 @@ void main() {
         }),
       );
       await tester.pumpWidget(
-        _app(fake, const MyCartDeliveriesScreen(pointId: 1, spotName: 'Praça Central')),
+        _app(
+          fake,
+          const MyCartDeliveriesScreen(pointId: 1, spotName: 'Praça Central'),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -636,35 +664,38 @@ void main() {
         find.text('Só é possível registrar no dia do turno.'),
         findsOneWidget,
       );
-      expect(find.text('Tentar novamente'), findsNothing);
+      expect(find.text('Tentar de novo'), findsNothing);
     });
   });
 
   group('identificação por telefone', () {
-    Widget host(_Fake fake, MyCartIdentifyMode mode, ValueNotifier<bool?> result) =>
-        _app(
-          fake,
-          Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextButton(
-                      onPressed: () async =>
-                          result.value = await openMyCartIdentify(context, mode),
-                      child: const Text('abrir'),
-                    ),
-                    ValueListenableBuilder<bool?>(
-                      valueListenable: result,
-                      builder: (context, value, child) => Text('resultado: $value'),
-                    ),
-                  ],
+    Widget host(
+      _Fake fake,
+      MyCartIdentifyMode mode,
+      ValueNotifier<bool?> result,
+    ) => _app(
+      fake,
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: () async =>
+                      result.value = await openMyCartIdentify(context, mode),
+                  child: const Text('abrir'),
                 ),
-              ),
+                ValueListenableBuilder<bool?>(
+                  valueListenable: result,
+                  builder: (context, value, child) => Text('resultado: $value'),
+                ),
+              ],
             ),
           ),
-        );
+        ),
+      ),
+    );
 
     Future<void> fill(WidgetTester tester) async {
       await tester.enterText(
@@ -714,7 +745,11 @@ void main() {
             'token': 'mcd_abc123',
             'expires_at': '2027-03-01T00:00:00-03:00',
             'person': {'first_name': 'Maria'},
-            'congregation': {'id': 2, 'name': 'Congregação Beta', 'slug': 'beta'},
+            'congregation': {
+              'id': 2,
+              'name': 'Congregação Beta',
+              'slug': 'beta',
+            },
           }),
         ],
       );
@@ -789,7 +824,9 @@ void main() {
       expect(find.text('Informe um telefone válido.'), findsOneWidget);
     });
 
-    testWidgets('conta logada liga o telefone e devolve sucesso', (tester) async {
+    testWidgets('conta logada liga o telefone e devolve sucesso', (
+      tester,
+    ) async {
       _bigScreen(tester);
       final result = ValueNotifier<bool?>(null);
       final fake = _Fake(const MobileAppState(isAuthenticated: true));
@@ -812,66 +849,49 @@ void main() {
   group('entradas na navegação', () {
     Future<void> pumpMap(WidgetTester tester, MobileAppState state) async {
       _bigScreen(tester);
-      await tester.pumpWidget(
-        ProviderScope(
-          key: UniqueKey(),
-          overrides: [
-            mobileAppControllerProvider.overrideWith(() => _Fake(state)),
-          ],
-          child: MaterialApp(
-            theme: ThemeData(platform: TargetPlatform.android),
-            home: Consumer(
-              builder: (context, ref, child) => ref
-                  .watch(mobileAppControllerProvider)
-                  .when(
-                    data: (_) => const Scaffold(body: MapScreen()),
-                    error: (e, s) => Text('$e'),
-                    loading: () => const SizedBox.shrink(),
-                  ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
+      await tester.pumpWidget(shellHarness(_Fake(state)));
+      await tester.pump(const Duration(milliseconds: 400));
     }
 
-    testWidgets('com has_my_cart_day o Início mostra o cartão e a Conta não oferece ligar', (
-      tester,
-    ) async {
-      await pumpMap(
-        tester,
-        const MobileAppState(
-          isAuthenticated: true,
-          canViewPeople: true,
-          selectedCongregationId: 17,
-          hasMyCartDay: true,
-          myCartDay: MyCartDaySummary(hasShiftToday: true),
-        ),
-      );
-      expect(find.text('Meu dia no carrinho'), findsOneWidget);
-      expect(find.text('Você tem turno hoje'), findsOneWidget);
+    testWidgets(
+      'com has_my_cart_day o Início mostra o cartão e a Conta não oferece ligar',
+      (tester) async {
+        await pumpMap(
+          tester,
+          const MobileAppState(
+            isAuthenticated: true,
+            canViewPeople: true,
+            selectedCongregationId: 17,
+            hasMyCartDay: true,
+            myCartDay: MyCartDaySummary(hasShiftToday: true),
+          ),
+        );
+        expect(find.text('Meu dia no carrinho'), findsOneWidget);
+        expect(find.text('Você tem turno hoje'), findsOneWidget);
 
-      await tester.tap(find.text('Conta'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Participo do carrinho (TPE)'), findsNothing);
-    });
+        await tester.tap(find.byKey(const ValueKey('aba-conta')));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Participo do carrinho (TPE)'), findsNothing);
+      },
+    );
 
-    testWidgets('sem ligação não há cartão e a Conta oferece "Participo do carrinho"', (
-      tester,
-    ) async {
-      await pumpMap(
-        tester,
-        const MobileAppState(
-          isAuthenticated: true,
-          canViewPeople: true,
-          selectedCongregationId: 17,
-        ),
-      );
-      expect(find.text('Meu dia no carrinho'), findsNothing);
+    testWidgets(
+      'sem ligação não há cartão e a Conta oferece "Participo do carrinho"',
+      (tester) async {
+        await pumpMap(
+          tester,
+          const MobileAppState(
+            isAuthenticated: true,
+            canViewPeople: true,
+            selectedCongregationId: 17,
+          ),
+        );
+        expect(find.text('Meu dia no carrinho'), findsNothing);
 
-      await tester.tap(find.text('Conta'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Participo do carrinho (TPE)'), findsOneWidget);
-    });
+        await tester.tap(find.byKey(const ValueKey('aba-conta')));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Participo do carrinho (TPE)'), findsOneWidget);
+      },
+    );
   });
 }

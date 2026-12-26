@@ -117,7 +117,7 @@ void main() {
       'leader_regions': [
         {'weekday': 6, 'neighborhood': 'Corrêas'},
         {'weekday': null, 'neighborhood': 'Centro'},
-        {'weekday': 2, 'neighborhood': 'Itaipava'},
+        {'weekday': 2, 'neighborhood': 'Vila Nova'},
       ],
     });
 

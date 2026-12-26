@@ -179,7 +179,7 @@ class ProgramacaoAssignment {
     if (key.isEmpty || key == 'principal' || key == 'sala_principal') {
       return null;
     }
-    return titleCaseName(value);
+    return titleCaseName(value.replaceAll('_', ' '));
   }
 }
 

@@ -6,7 +6,7 @@ import 'package:cartas/models/outing_work.dart';
 Map<String, dynamic> _board(String code, String state, {String? pendency}) => {
   'cartao_id': 1,
   'codigo': code,
-  'nome': 'Nogueira — Rua A',
+  'nome': 'Vila Nova — Rua A',
   'estado': state,
   'km': 1.5,
   'referencia': '2026-09-10',
@@ -52,14 +52,14 @@ void main() {
         {
           'cartao_id': 1,
           'codigo': '1.001',
-          'nome': 'Nogueira',
+          'nome': 'Vila Nova',
           'estado': 'concluido',
           'km': 2,
           'conclusao_forcada': true,
           'ruas': ['Rua A', 'Rua B'],
           'ciclos': [
             {
-              'publicador': 'Fulano',
+              'publicador': 'Ana Lima',
               'designado_em': '2026-09-01',
               'concluido_em': null,
             },
@@ -100,19 +100,19 @@ void main() {
     final card = OpenCard.fromJson({
       'id': 5,
       'code': '4.005',
-      'name': 'Nogueira — Rua Piauí e Rua Amazonas',
-      'neighborhood': 'Nogueira',
+      'name': 'Vila Nova — Rua do Bosque e Rua do Lago',
+      'neighborhood': 'Vila Nova',
       'state': 'em_andamento',
       'weekend': false,
       'km': 1.0,
       'days_worked': 1,
-      'streets': ['Rua Piauí', 'Rua Amazonas'],
-      'worked_streets': ['Rua Piauí'],
+      'streets': ['Rua do Bosque', 'Rua do Lago'],
+      'worked_streets': ['Rua do Bosque'],
     });
     expect(card.progress, .5);
-    expect(card.title, '4.005 · Nogueira — Rua Piauí e Rua Amazonas');
+    expect(card.title, '4.005 · Vila Nova — Rua do Bosque e Rua do Lago');
     expect(card.searchText, contains('4005'));
-    expect(card.searchText, contains('rua amazonas'));
+    expect(card.searchText, contains('rua do lago'));
     expect(
       OpenCard.fromJson({'id': 1, 'code': '1.001', 'streets': <String>[]})
           .progress,

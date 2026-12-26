@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -9,9 +10,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cartas/data/mobile_api.dart';
 import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/screens/field_outings_screen.dart';
-import 'package:cartas/screens/map_screen.dart';
 import 'package:cartas/screens/native_sections_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
+
+import 'support/shell_harness.dart';
+
+import 'package:cartas/location/ui/map_placeholder.dart';
 
 void main() {
   test('export days preserve the date, outing count, and available times', () {
@@ -65,7 +69,7 @@ void main() {
       );
       expect(overview.circuit, 'RJ-14');
       expect(overview.totals.congregations, 1);
-      expect(overview.congregations.single.name, 'Nogueira');
+      expect(overview.congregations.single.name, 'Jardim');
       expect(overview.boundaries.single.congregationId, 17);
     },
   );
@@ -119,7 +123,7 @@ void main() {
       simulate: true,
       fileBytes: const [0x3c, 0x6b, 0x6d, 0x6c, 0x2f, 0x3e],
       fileName: 'territorios.kml',
-      territoryCodes: const ['Nogueira'],
+      territoryCodes: const ['Jardim'],
     );
 
     final form = capturedRequest?.data as FormData;
@@ -135,7 +139,7 @@ void main() {
     expect(
       form.fields.any(
         (field) =>
-            field.key.startsWith('territorios') && field.value == 'Nogueira',
+            field.key.startsWith('territorios') && field.value == 'Jardim',
       ),
       isTrue,
     );
@@ -193,8 +197,8 @@ void main() {
     final condominium = CondominiumSummary.fromJson({
       'id': 12,
       'code': '12.007',
-      'name': 'Bosque de Montreal',
-      'address': 'R. Carvalho Júnior, 113',
+      'name': 'Residencial Ipê',
+      'address': 'Rua das Flores, 113',
       'apartments_count': null,
       'visible_apartments_count': 12,
       'worked_count': 9,
@@ -213,29 +217,7 @@ void main() {
     expect(condominium.assignmentLimited, isTrue);
   });
 
-  testWidgets('bottom navigation keeps every label visible', (tester) async {
-    final appState = MobileAppState(
-      selectedCongregationId: 1,
-      canViewFieldOutings: true,
-    );
-
-    await tester.pumpWidget(_testApp(appState, const MapScreen()));
-    await tester.pump();
-
-    final navigationBar = tester.widget<NavigationBar>(
-      find.byType(NavigationBar),
-    );
-    expect(
-      navigationBar.labelBehavior,
-      NavigationDestinationLabelBehavior.alwaysShow,
-    );
-    expect(
-      (navigationBar.destinations.first as NavigationDestination).label,
-      'Início',
-    );
-  });
-
-  testWidgets('account offers native modules for the current permissions', (
+  testWidgets('Módulos oferece os módulos das permissões atuais', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(430, 1600);
@@ -244,30 +226,33 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final appState = MobileAppState(
+      isAuthenticated: true,
       canManageTerritoryDesignations: true,
       canViewPeople: true,
       canViewLetters: true,
       canViewTerritories: true,
       selectedCongregationId: 17,
     );
-
     await tester.pumpWidget(
-      _testApp(appState, const MapScreen(), platform: TargetPlatform.android),
+      shellHarness(
+        _FakeMobileAppController(appState, exportDays: const []),
+        platform: TargetPlatform.android,
+      ),
     );
-    await tester.pump();
-    await tester.tap(find.text('Conta'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('aba-modulos')));
+    await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.text('Mais recursos'), findsOneWidget);
-    expect(find.text('Designações'), findsOneWidget);
-    expect(find.text('Pessoas'), findsOneWidget);
-    expect(find.text('Estatísticas'), findsOneWidget);
-    expect(find.text('Cobertura'), findsOneWidget);
-    expect(find.text('Abrir no site'), findsNothing);
+    expect(find.byKey(const ValueKey('modulo-territorios')), findsOneWidget);
+    expect(find.byKey(const ValueKey('modulo-pessoas')), findsOneWidget);
+    expect(find.byKey(const ValueKey('modulo-casa')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('aba-conta')));
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Mapas JW no SideStore'), findsNothing);
   });
 
-  testWidgets('superadmin can open circuit overview from the initial screen', (
+  testWidgets('superadmin abre a visão geral do circuito pela Conta', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(430, 2400);
@@ -275,10 +260,13 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
+    appMapPlaceholder = true;
+    addTearDown(() => appMapPlaceholder = false);
     final appState = MobileAppState(
+      isAuthenticated: true,
       isSuperAdmin: true,
       congregations: const [
-        Congregation(id: 17, name: 'Nogueira', slug: 'nogueira'),
+        Congregation(id: 17, name: 'Jardim', slug: 'jardim'),
       ],
     );
     final controller = _FakeMobileAppController(
@@ -288,34 +276,42 @@ void main() {
     );
 
     await tester.pumpWidget(
-      _testApp(
-        appState,
-        const MapScreen(),
-        controller: controller,
-        platform: TargetPlatform.android,
-      ),
+      shellHarness(controller, platform: TargetPlatform.android),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('aba-conta')));
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Todos · Circuito RJ-14'), findsOneWidget);
     await tester.tap(find.text('Todos · Circuito RJ-14'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
 
-    expect(find.text('Visão geral do circuito'), findsOneWidget);
-    expect(find.text('Nogueira'), findsOneWidget);
+    expect(find.text('Circuito RJ-14'), findsOneWidget);
+    expect(find.text('Jardim'), findsOneWidget);
     expect(find.text('2 cartões de rua'), findsOneWidget);
     expect(find.textContaining('5 de 10'), findsOneWidget);
   });
 
   testWidgets('iOS account shows the SideStore source entry', (tester) async {
-    final appState = MobileAppState(selectedCongregationId: 17);
+    final appState = MobileAppState(
+      isAuthenticated: true,
+      selectedCongregationId: 17,
+    );
+    tester.view.physicalSize = const Size(430, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      _testApp(appState, const MapScreen(), platform: TargetPlatform.iOS),
+      shellHarness(
+        _FakeMobileAppController(appState, exportDays: const []),
+        platform: TargetPlatform.iOS,
+      ),
     );
-    await tester.pump();
-    await tester.tap(find.text('Conta'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('aba-conta')));
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Mapas JW no SideStore'), findsOneWidget);
     expect(find.textContaining('fonte Arthur’s Apps'), findsOneWidget);
@@ -332,8 +328,8 @@ void main() {
     await tester.pumpWidget(_testApp(adminState, const StreetCardsScreen()));
     await tester.pump();
 
-    expect(find.text('Gerar cartões pelo mapa'), findsOneWidget);
-    await tester.tap(find.text('Importar'));
+    expect(find.byTooltip('Importar KML ou KMZ'), findsOneWidget);
+    await tester.tap(find.byTooltip('Importar KML ou KMZ'));
     await tester.pumpAndSettle();
     expect(find.text('Importar mapa da congregação'), findsOneWidget);
     expect(find.text('Conferir sem gravar'), findsOneWidget);
@@ -348,42 +344,34 @@ void main() {
       _testApp(regularUserState, const StreetCardsScreen()),
     );
     await tester.pump();
-    expect(find.text('Gerar cartões pelo mapa'), findsNothing);
+    expect(find.byTooltip('Importar KML ou KMZ'), findsNothing);
   });
 
-  testWidgets('dashboard exposes automatic route tracking to permitted users', (
+  testWidgets('Início oferece o registro de trajeto a quem pode', (
     tester,
   ) async {
     final appState = MobileAppState(
+      isAuthenticated: true,
       canRecordRoutes: true,
       selectedCongregationId: 17,
     );
-
     await tester.pumpWidget(
-      _testApp(
-        appState,
-        DashboardScreen(
-          onNavigate: (_) {},
-          onOpenStreetCard: (_) {},
-          onOpenCircuitOverview: () {},
-        ),
-      ),
+      shellHarness(_FakeMobileAppController(appState, exportDays: const [])),
     );
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.text('Marcar trajeto'), findsOneWidget);
-    expect(find.text('Iniciar trajeto'), findsOneWidget);
+    expect(find.byKey(const ValueKey('atalho-trajeto')), findsOneWidget);
+    expect(find.text('Registrar trajeto'), findsOneWidget);
   });
 
-  testWidgets('field outing shows location, address, map link, and cards', (
-    tester,
-  ) async {
+  // O mesmo roteiro com várias datas de "hoje": o calendário e o período
+  // padrão da exportação mudam com a data e nada pode estourar.
+  Future<void> fieldOutingCase(WidgetTester tester, DateTime now) async {
     tester.view.physicalSize = const Size(430, 1800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final now = DateTime.now();
     final month = '${now.year}-${now.month.toString().padLeft(2, '0')}';
     final date =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
@@ -456,7 +444,7 @@ void main() {
     await tester.pumpWidget(
       _testApp(
         appState,
-        const FieldOutingsScreen(),
+        FieldOutingsScreen(now: () => now),
         controller: fakeController,
       ),
     );
@@ -464,11 +452,15 @@ void main() {
 
     expect(find.text('Praça Central'), findsOneWidget);
     expect(find.text('Rua Principal'), findsOneWidget);
-    expect(find.text('Ver no mapa'), findsOneWidget);
+    expect(find.text('Como chegar'), findsOneWidget);
     expect(find.text('Centro'), findsOneWidget);
     expect(find.text('T.14 · Jardim Primavera'), findsOneWidget);
-    expect(find.text('Exportar programação'), findsOneWidget);
+    expect(find.text('Onde foi trabalhado?'), findsOneWidget);
+    expect(find.text('Pendente'), findsOneWidget);
 
+    await tester.tap(find.byTooltip('Mais ações'));
+    await tester.pumpAndSettle();
+    expect(find.text('Exportar programação'), findsOneWidget);
     await tester.tap(find.text('Exportar programação'));
     await tester.pumpAndSettle();
 
@@ -480,12 +472,7 @@ void main() {
     expect(find.text('Marcar todos'), findsOneWidget);
     expect(find.textContaining('1 saída(s) · 09:00'), findsOneWidget);
     expect(find.text('Compartilhar PDF'), findsOneWidget);
-    await tester.tap(
-      find.ancestor(
-        of: find.textContaining('1 saída(s) · 14:00'),
-        matching: find.byType(CheckboxListTile),
-      ),
-    );
+    await tester.tap(find.textContaining('1 saída(s) · 14:00'));
     await tester.pump();
     await tester.tap(find.text('Compartilhar PDF'));
     await tester.pumpAndSettle();
@@ -499,7 +486,26 @@ void main() {
     });
     expect(sharedFiles, hasLength(1));
     expect(sharedFiles.single.method, 'shareFile');
-  });
+  }
+
+  testWidgets(
+    'field outing shows location, address, map link, and cards',
+    (tester) => fieldOutingCase(tester, DateTime.now()),
+  );
+
+  for (final day in [
+    DateTime(2026, 1, 31),
+    DateTime(2026, 2, 28),
+    DateTime(2026, 8, 31),
+    DateTime(2026, 12, 26),
+    DateTime(2027, 3, 1),
+  ]) {
+    testWidgets('field outing screen does not overflow on $day', (
+      tester,
+    ) async {
+      await fieldOutingCase(tester, day);
+    });
+  }
 
   testWidgets(
     'field outing editor lists street points and keeps notes above keyboard',
@@ -591,7 +597,7 @@ void main() {
       final notes = find.byKey(const ValueKey('outing-notes-field'));
       await tester.dragUntilVisible(
         notes,
-        find.byType(ListView).last,
+        find.byType(SingleChildScrollView).last,
         const Offset(0, -150),
       );
       await tester.pumpAndSettle();
@@ -623,8 +629,8 @@ void main() {
         CondominiumSummary(
           id: 11,
           code: '12.007',
-          name: 'Bosque de Montreal',
-          address: 'R. Carvalho Júnior, 113',
+          name: 'Residencial Ipê',
+          address: 'Rua das Flores, 113',
           apartmentsCount: 336,
           visibleApartmentsCount: 336,
           deliveredCount: 134,
@@ -637,8 +643,8 @@ void main() {
         CondominiumSummary(
           id: 12,
           code: '12.001',
-          name: 'BNH Corrêas',
-          address: 'Estr. União e Indústria',
+          name: 'Edifício Aurora',
+          address: 'Rua A, 10',
           apartmentsCount: 240,
           visibleApartmentsCount: 240,
           deliveredCount: 240,
@@ -652,23 +658,73 @@ void main() {
     await tester.pumpWidget(_testApp(appState, const LettersScreen()));
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('40%'),
-      250,
-      scrollable: find.byType(Scrollable).last,
-    );
     expect(find.textContaining('Campanha · Normal - 2027'), findsOneWidget);
     expect(find.text('40%'), findsOneWidget);
-    expect(find.text('134 de 336 entregues · Normal - 2027'), findsOneWidget);
-    expect(find.text('Todos · 2'), findsOneWidget);
-    expect(find.text('Em aberto · 1'), findsOneWidget);
+    expect(find.text('134/336'), findsOneWidget);
+    expect(find.text('Todos'), findsOneWidget);
+    expect(find.text('Em andamento'), findsOneWidget);
+    expect(find.text('Concluído'), findsOneWidget);
+    expect(find.text('Bloqueado'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'BNH');
+    await tester.enterText(find.byType(TextField), 'Aurora');
     await tester.pumpAndSettle();
 
-    expect(find.text('BNH Corrêas'), findsOneWidget);
-    expect(find.text('Bosque de Montreal'), findsNothing);
+    expect(find.text('Edifício Aurora'), findsOneWidget);
+    expect(find.text('Residencial Ipê'), findsNothing);
   });
+
+  testWidgets('Condomínios pede a lista ao abrir e não mostra "nenhum" antes '
+      'da resposta', (tester) async {
+    final controller = _LettersLoadController();
+    await tester.pumpWidget(
+      _testApp(
+        controller.initialState,
+        const LettersScreen(),
+        controller: controller,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(controller.asked, 1);
+    expect(find.textContaining('Nenhum condomínio'), findsNothing);
+
+    controller.answer.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Residencial Ipê'), findsOneWidget);
+  });
+}
+
+class _LettersLoadController extends _FakeMobileAppController {
+  _LettersLoadController()
+    : super(
+        const MobileAppState(
+          isAuthenticated: true,
+          selectedCongregationId: 17,
+          canViewLetters: true,
+        ),
+        exportDays: const [],
+      );
+
+  final answer = Completer<void>();
+  int asked = 0;
+
+  @override
+  Future<void> refreshCondominiums({bool force = false}) async {
+    asked++;
+    await answer.future;
+    state = AsyncData(
+      state.requireValue.copyWith(
+        condominiums: [
+          CondominiumSummary.fromJson({
+            'id': 21,
+            'code': 'C1',
+            'name': 'Residencial Ipê',
+            'address': 'Rua das Flores, 100',
+          }),
+        ],
+      ),
+    );
+  }
 }
 
 Widget _testApp(
@@ -795,7 +851,7 @@ Map<String, dynamic> _circuitOverviewPayload() => {
   'summary': [
     {
       'id': 17,
-      'congregacao': 'Nogueira',
+      'congregacao': 'Jardim',
       'cor': '#1f77b4',
       'limites': 1,
       'cartoes_rua': 2,
@@ -826,7 +882,7 @@ Map<String, dynamic> _circuitOverviewPayload() => {
         },
         'properties': {
           'congregacao_id': 17,
-          'congregacao': 'Nogueira',
+          'congregacao': 'Jardim',
           'limite': 'Limite 1 de 1',
           'cor': '#1f77b4',
         },

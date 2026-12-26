@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/publication_citation.dart';
+import '../ui/ui.dart';
 
 /// Capa em miniatura: só https, decodificada pequena, com placeholder neutro
 /// enquanto carrega e quando falha ou não existe.
@@ -13,19 +14,18 @@ class CitationCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final cover = httpsOnly(url);
     Widget placeholder() => Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: AppColors.graySoft,
         borderRadius: BorderRadius.circular(6),
       ),
       child: Icon(
         Icons.menu_book_outlined,
         size: width * 0.5,
-        color: scheme.onSurfaceVariant,
+        color: AppColors.inkWeak,
       ),
     );
     if (cover == null) return placeholder();
@@ -63,7 +63,6 @@ class CitationChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final title = citation.legacy
         ? '${citation.title} — antiga'
         : citation.title;
@@ -73,9 +72,9 @@ class CitationChip extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: scheme.surface,
+          color: Colors.white,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Theme.of(context).dividerColor),
+          border: Border.all(color: AppColors.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -85,7 +84,7 @@ class CitationChip extends StatelessWidget {
             Flexible(
               child: Text(
                 topic.isEmpty ? title : '$title · $topic',
-                style: Theme.of(context).textTheme.bodySmall,
+                style: const TextStyle(fontSize: 13, color: AppColors.inkMid),
               ),
             ),
           ],
@@ -96,10 +95,11 @@ class CitationChip extends StatelessWidget {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+      padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
       ),
       child: Row(
         children: [
@@ -113,14 +113,21 @@ class CitationChip extends StatelessWidget {
                   title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
                 ),
                 if (topic.isNotEmpty)
                   Text(
                     topic,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.inkMid,
+                    ),
                   ),
               ],
             ),
@@ -129,7 +136,12 @@ class CitationChip extends StatelessWidget {
             IconButton(
               tooltip: 'Remover $title',
               onPressed: onRemove,
-              icon: const Icon(Icons.close_rounded),
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: const AppIcon(
+                AppIcons.fechar,
+                size: 18,
+                color: AppColors.inkWeak,
+              ),
             ),
         ],
       ),
@@ -189,9 +201,7 @@ class CitedPublicationsEditor extends StatelessWidget {
     if (picked == null || !context.mounted) return;
     final next = CitationRules.add(citations, picked);
     if (next.length == citations.length) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Esta publicação já foi citada.')),
-      );
+      showAppToast(context, 'Esta publicação já foi citada.');
       return;
     }
     onChanged(next);
@@ -207,8 +217,11 @@ class CitedPublicationsEditor extends StatelessWidget {
       children: [
         Text(
           'Publicações citadas (${citations.length}/$maxPublicationCitations)',
-          style: Theme.of(context).textTheme.titleSmall
-              ?.copyWith(fontWeight: FontWeight.w800),
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: AppColors.ink,
+          ),
         ),
         const SizedBox(height: 8),
         for (var i = 0; i < citations.length; i++)
@@ -221,17 +234,18 @@ class CitedPublicationsEditor extends StatelessWidget {
             citation: PublicationCitation(title: legacy.trim(), legacy: true),
             onRemove: onLegacyRemoved,
           ),
-        OutlinedButton.icon(
+        AppButton.secondary(
+          label: 'Adicionar publicação citada',
+          icon: AppIcons.mais,
+          expand: true,
           onPressed: full ? null : () => _add(context),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('Adicionar publicação citada'),
         ),
         if (full)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               'Limite de $maxPublicationCitations publicações citadas.',
-              style: Theme.of(context).textTheme.bodySmall,
+              style: const TextStyle(fontSize: 13, color: AppColors.inkWeak),
             ),
           ),
       ],
@@ -267,7 +281,6 @@ class SubjectSuggestField extends StatelessWidget {
           decoration: const InputDecoration(
             labelText: 'Assunto',
             hintText: 'Tema livre (ex.: depressão) ou escolha uma sugestão',
-            border: OutlineInputBorder(),
           ),
         ),
   );
@@ -282,7 +295,11 @@ Future<PublicationCitation?> showPublicationPicker(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  showDragHandle: true,
+  showDragHandle: false,
+  backgroundColor: Colors.white,
+  shape: const RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+  ),
   builder: (_) => PublicationPickerSheet(catalog: catalog),
 );
 
@@ -318,7 +335,26 @@ class _PublicationPickerSheetState extends State<PublicationPickerSheet> {
       padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
       child: SizedBox(
         height: media.size.height * 0.9,
-        child: _selected == null ? _stepPublication() : _stepTopic(_selected!),
+        child: Column(
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 4),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.borderStrong,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Expanded(
+              child: _selected == null
+                  ? _stepPublication()
+                  : _stepTopic(_selected!),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -331,21 +367,26 @@ class _PublicationPickerSheetState extends State<PublicationPickerSheet> {
           IconButton(
             tooltip: 'Voltar',
             onPressed: onBack,
-            icon: const Icon(Icons.arrow_back_rounded),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            icon: const AppIcon(AppIcons.voltar, size: 22),
           )
         else
           const SizedBox(width: 12),
         Expanded(
           child: Text(
             text,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w800),
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
           ),
         ),
         IconButton(
           tooltip: 'Fechar',
           onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.close_rounded),
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          icon: const AppIcon(AppIcons.fechar, size: 20),
         ),
       ],
     ),
@@ -364,8 +405,10 @@ class _PublicationPickerSheetState extends State<PublicationPickerSheet> {
       scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
       decoration: InputDecoration(
         labelText: label,
-        prefixIcon: const Icon(Icons.search_rounded),
-        border: const OutlineInputBorder(),
+        prefixIcon: const Padding(
+          padding: EdgeInsets.all(13),
+          child: AppIcon(AppIcons.busca, size: 20, color: AppColors.inkWeak),
+        ),
       ),
     ),
   );
@@ -383,16 +426,16 @@ class _PublicationPickerSheetState extends State<PublicationPickerSheet> {
           future: widget.catalog,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
+              return const AppSkeleton.list();
             }
             final found = CitationRules.filterPublications(
               snapshot.data ?? const PublicationCatalog(),
               _search.text,
             );
             if (found.isEmpty) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Nenhuma publicação encontrada.'),
+              return const AppEmpty(
+                icon: AppIcons.busca,
+                message: 'Nenhuma publicação encontrada.',
               );
             }
             return ListView.builder(
@@ -458,16 +501,42 @@ class _PublicationPickerSheetState extends State<PublicationPickerSheet> {
             itemBuilder: (context, index) {
               final topic = index == 0 ? null : topics[index - 1];
               final selected = identical(_topic, topic);
-              return ListTile(
+              return InkWell(
                 onTap: () => setState(() => _topic = topic),
-                selected: selected,
-                leading: Icon(
-                  selected
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                ),
-                title: Text(
-                  topic?.title ?? 'Só a publicação (sem assunto interno)',
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 52),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          color: selected
+                              ? AppColors.primary
+                              : AppColors.borderStrong,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            topic?.title ??
+                                'Só a publicação (sem assunto interno)',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               );
             },
@@ -479,10 +548,11 @@ class _PublicationPickerSheetState extends State<PublicationPickerSheet> {
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
             child: SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
+              child: AppButton.primary(
+                label: 'Adicionar',
+                icon: AppIcons.check,
+                expand: true,
                 onPressed: () => Navigator.pop(context, entry.cite(_topic)),
-                icon: const Icon(Icons.check_rounded),
-                label: const Text('Adicionar'),
               ),
             ),
           ),
@@ -503,7 +573,7 @@ class _PublicationTile extends StatelessWidget {
     onTap: onTap,
     borderRadius: BorderRadius.circular(12),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Row(
         children: [
           CitationCover(url: entry.cover, width: 48, height: 64),
@@ -516,7 +586,11 @@ class _PublicationTile extends StatelessWidget {
                   entry.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Wrap(
@@ -526,33 +600,24 @@ class _PublicationTile extends StatelessWidget {
                     if (entry.type.isNotEmpty)
                       Text(
                         entry.type,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.inkMid,
+                        ),
                       ),
                     if (entry.isNew)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          'Novo',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        ),
-                      ),
+                      const AppStatusChip('Novo', AppStatusTone.brand),
                   ],
                 ),
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded),
+          const AppIcon(
+            AppIcons.chevronDireita,
+            size: 18,
+            color: AppColors.arrow,
+            strokeWidth: 2,
+          ),
         ],
       ),
     ),

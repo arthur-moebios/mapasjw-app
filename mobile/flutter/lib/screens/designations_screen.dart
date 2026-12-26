@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/mobile_models.dart';
 import '../state/mobile_app_controller.dart';
+import '../ui/ui.dart';
+import 'letters_common.dart';
 
+/// Designações: quem trabalha cada território, com busca e filtro por pessoa.
 class DesignationsScreen extends ConsumerStatefulWidget {
   const DesignationsScreen({super.key});
 
@@ -12,10 +15,19 @@ class DesignationsScreen extends ConsumerStatefulWidget {
 }
 
 class _DesignationsScreenState extends ConsumerState<DesignationsScreen> {
+  final TextEditingController _searchController = TextEditingController();
   Future<MobileDesignationsData>? _dataFuture;
+  MobileDesignationsData? _last;
   int? _congregationId;
   String _search = '';
   bool _groupByPerson = false;
+  int? _personId;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +36,8 @@ class _DesignationsScreenState extends ConsumerState<DesignationsScreen> {
 
     if (_congregationId != congregationId) {
       _congregationId = congregationId;
+      _last = null;
+      _personId = null;
       _dataFuture = congregationId == null
           ? null
           : ref
@@ -31,55 +45,77 @@ class _DesignationsScreenState extends ConsumerState<DesignationsScreen> {
                 .loadNativeDesignations();
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Designações')),
-      body: congregationId == null
-          ? const _DesignationsMessage(
-              icon: Icons.apartment_outlined,
-              title: 'Escolha uma congregação',
-              message:
-                  'Selecione uma congregação para consultar as designações.',
-            )
-          : FutureBuilder<MobileDesignationsData>(
-              future: _dataFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _DesignationsMessage(
-                    icon: Icons.cloud_off_outlined,
-                    title: 'Não foi possível carregar',
-                    message: snapshot.error is StateError
-                        ? (snapshot.error! as StateError).message.toString()
-                        : 'Verifique a conexão e tente novamente.',
-                    action: TextButton.icon(
-                      onPressed: _reload,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('Tentar novamente'),
-                    ),
-                  );
-                }
-
-                final data = snapshot.data;
-                if (data == null) {
-                  return const SizedBox.shrink();
-                }
-                return _content(context, data);
-              },
-            ),
+    if (congregationId == null) {
+      return const AppPage(
+        title: 'Designações',
+        body: AppEmpty(
+          icon: AppIcons.pessoas,
+          message: 'Escolha uma congregação para ver as designações.',
+        ),
+      );
+    }
+    return AppPage(
+      title: 'Designações',
+      body: FutureBuilder<MobileDesignationsData>(
+        future: _dataFuture,
+        builder: (context, snapshot) {
+          final data = snapshot.data ?? _last;
+          if (snapshot.data != null) _last = snapshot.data;
+          if (data == null) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const AppSkeleton.cards();
+            }
+            final error = snapshot.error;
+            return AppErrorState(
+              message: error is StateError ? error.message.toString() : 'Não deu para carregar as designações. Confira a conexão e tente de novo.',
+              onRetry: _reload,
+            );
+          }
+          return _content(data);
+        },
+      ),
     );
   }
 
-  Widget _content(BuildContext context, MobileDesignationsData data) {
-    final query = _search.trim().toLowerCase();
+  Future<void> _pickPerson(List<MobileDesignation> all) async {
+    final people = <int, String>{};
+    for (final item in all) {
+      people[item.personId] = item.person;
+    }
+    final ordered = people.entries.toList()
+      ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    final picked = await showAppSheet<int?>(
+      context,
+      title: 'Filtrar por pessoa',
+      builder: (ctx) => AppSheetGroup(
+        children: [
+          AppSheetItem(
+            label: 'Todas as pessoas',
+            selected: _personId == null,
+            onTap: () => Navigator.of(ctx).pop(-1),
+          ),
+          for (final p in ordered)
+            AppSheetItem(
+              label: p.value,
+              selected: _personId == p.key,
+              onTap: () => Navigator.of(ctx).pop(p.key),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _personId = picked == -1 ? null : picked);
+  }
+
+  Widget _content(MobileDesignationsData data) {
+    final query = normalizeLetterSearch(_search);
     final assignments = data.assignments
         .where((item) {
+          if (_personId != null && item.personId != _personId) return false;
           return query.isEmpty ||
-              item.person.toLowerCase().contains(query) ||
-              item.condominium.toLowerCase().contains(query) ||
-              item.place.toLowerCase().contains(query) ||
-              item.level.toLowerCase().contains(query);
+              normalizeLetterSearch(
+                '${item.person} ${item.condominium} ${item.place} ${item.level}',
+              ).contains(query);
         })
         .toList(growable: false);
     final groups = <String, List<MobileDesignation>>{};
@@ -89,133 +125,67 @@ class _DesignationsScreenState extends ConsumerState<DesignationsScreen> {
           : 'condominium:${item.condominiumId}';
       groups.putIfAbsent(key, () => []).add(item);
     }
-    final colors = Theme.of(context).colorScheme;
+    final personName = _personId == null
+        ? null
+        : data.assignments
+              .where((a) => a.personId == _personId)
+              .map((a) => a.person)
+              .firstOrNull;
 
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
+        padding: const EdgeInsets.only(bottom: 28),
         children: [
-          Text(
-            'Distribuição de territórios',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Confira quem está designado e quais locais estão sob seus cuidados.',
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _SummaryBadge(
-                icon: Icons.assignment_outlined,
-                label: '${data.assignments.length} locais',
-              ),
-              _SummaryBadge(
-                icon: Icons.people_outline_rounded,
-                label: '${data.peopleCount} pessoas',
-              ),
-              _SummaryBadge(
-                icon: Icons.apartment_outlined,
-                label: '${data.condominiumsCount} condomínios',
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            onChanged: (value) => setState(() => _search = value),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search_rounded),
-              hintText: 'Buscar pessoa ou local',
-              suffixIcon: _search.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Limpar busca',
-                      onPressed: () => setState(() => _search = ''),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Text(
+              '${data.assignments.length} locais · ${data.peopleCount} pessoas · ${data.condominiumsCount} condomínios',
+              style: const TextStyle(fontSize: 13.5, color: AppColors.inkMid),
             ),
           ),
-          const SizedBox(height: 12),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(
-                value: false,
-                label: Text('Por território'),
-                icon: Icon(Icons.apartment_outlined),
-              ),
-              ButtonSegment(
-                value: true,
-                label: Text('Por pessoa'),
-                icon: Icon(Icons.person_outline_rounded),
-              ),
-            ],
-            selected: {_groupByPerson},
-            onSelectionChanged: (selection) =>
-                setState(() => _groupByPerson = selection.first),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: LetterSearchField(
+              controller: _searchController,
+              hint: 'Buscar pessoa ou local',
+              onChanged: (value) => setState(() => _search = value),
+            ),
           ),
-          const SizedBox(height: 12),
+          AppFilterBar<bool>(
+            options: const [
+              AppFilterOption(false, 'Por território'),
+              AppFilterOption(true, 'Por pessoa'),
+            ],
+            selected: _groupByPerson,
+            onChanged: (value) => setState(() => _groupByPerson = value),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: AppButton.secondary(
+                key: const ValueKey('filtro-pessoa'),
+                label: personName ?? 'Pessoa: todas',
+                icon: AppIcons.pessoa,
+                onPressed: () => _pickPerson(data.assignments),
+              ),
+            ),
+          ),
           if (assignments.isEmpty)
-            const _DesignationsMessage(
-              icon: Icons.search_off_rounded,
-              title: 'Nenhuma designação encontrada',
-              message:
-                  'Tente alterar a busca ou consulte novamente mais tarde.',
+            const AppEmpty(
+              icon: AppIcons.busca,
+              message: 'Nenhuma designação com essa busca.',
             )
           else
-            ...groups.entries.map(
-              (group) => Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                clipBehavior: Clip.antiAlias,
-                child: ExpansionTile(
-                  initiallyExpanded: true,
-                  leading: CircleAvatar(
-                    backgroundColor: colors.primaryContainer,
-                    foregroundColor: colors.primary,
-                    child: Icon(
-                      _groupByPerson
-                          ? Icons.person_outline_rounded
-                          : Icons.apartment_outlined,
-                    ),
-                  ),
-                  title: Text(
-                    _groupByPerson
-                        ? group.value.first.person
-                        : group.value.first.condominium,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    '${group.value.length} ${group.value.length == 1 ? 'designação' : 'designações'}',
-                  ),
-                  children: group.value.map(_assignmentTile).toList(),
-                ),
+            for (final group in groups.values)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: _GroupCard(items: group, byPerson: _groupByPerson),
               ),
-            ),
         ],
       ),
-    );
-  }
-
-  Widget _assignmentTile(MobileDesignation item) {
-    final title = _groupByPerson ? item.place : item.person;
-    final subtitle = _groupByPerson
-        ? '${item.condominium} · ${item.level}'
-        : '${item.level} · ${item.condominium}';
-    final date = item.since?.split('-').reversed.join('/');
-
-    return ListTile(
-      dense: false,
-      leading: Icon(
-        _groupByPerson ? Icons.place_outlined : Icons.person_outline_rounded,
-      ),
-      title: Text(title),
-      subtitle: Text(subtitle),
-      trailing: date == null ? null : Text(date),
     );
   }
 
@@ -225,52 +195,77 @@ class _DesignationsScreenState extends ConsumerState<DesignationsScreen> {
           .read(mobileAppControllerProvider.notifier)
           .loadNativeDesignations();
     });
-    await _dataFuture;
+    try {
+      await _dataFuture;
+    } on Object {
+      // O erro aparece na tela.
+    }
   }
 }
 
-class _SummaryBadge extends StatelessWidget {
-  const _SummaryBadge({required this.icon, required this.label});
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({required this.items, required this.byPerson});
 
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Chip(
-    avatar: Icon(icon, size: 17),
-    label: Text(label),
-    visualDensity: VisualDensity.compact,
-  );
-}
-
-class _DesignationsMessage extends StatelessWidget {
-  const _DesignationsMessage({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final Widget? action;
+  final List<MobileDesignation> items;
+  final bool byPerson;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(28),
+  Widget build(BuildContext context) {
+    final first = items.first;
+    return AppCard(
+      padding: EdgeInsets.zero,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(icon, size: 38),
-          const SizedBox(height: 12),
-          Text(title, textAlign: TextAlign.center),
-          const SizedBox(height: 6),
-          Text(message, textAlign: TextAlign.center),
-          if (action != null) ...[const SizedBox(height: 12), action!],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    byPerson ? first.person : first.condominium,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      height: 1.25,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  items.length == 1
+                      ? '1 designação'
+                      : '${items.length} designações',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.inkWeak,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppColors.border),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(height: 1, color: AppColors.border),
+            _row(items[i]),
+          ],
         ],
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _row(MobileDesignation item) {
+    final date = item.since?.split('-').reversed.join('/');
+    return AppListRow(
+      icon: byPerson ? AppIcons.pino : AppIcons.pessoa,
+      title: byPerson ? item.place : item.person,
+      subtitle: byPerson
+          ? '${item.condominium} · ${item.level}'
+          : '${item.level} · ${item.condominium}',
+      chip: date == null ? null : AppStatusChip(date, AppStatusTone.gray),
+      showArrow: false,
+    );
+  }
 }
