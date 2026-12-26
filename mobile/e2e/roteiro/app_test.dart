@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:cartas/location/distance.dart';
 import 'package:cartas/location/my_location.dart';
 import 'package:cartas/main.dart' as app;
+import 'package:cartas/screens/by_id_screens.dart';
 import 'package:cartas/shell/app_shell.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
 import 'package:flutter/material.dart';
@@ -426,6 +429,36 @@ Future<void> main() async {
         await passar(tester, const Duration(seconds: 7));
         await Host.foto('19-mapa-das-cartas');
       });
+
+      // O iPhone simulado não tem câmera; no emulador, `cena.sh` põe um QR na frente dela.
+      if (Platform.isAndroid) {
+        await etapa('qr', () async {
+          await tocar(_chave('aba-conta'), 'aba Conta');
+          await Host.pedir('vigiar-leitor');
+          await tocar(_chave('conta-qr'), 'Ler QR do cartão');
+          var leitor = <String, dynamic>{};
+          while (leitor['fim'] != true) {
+            await passar(tester, const Duration(seconds: 1));
+            leitor = await Host.pedir('leitor');
+          }
+          await Host.foto('20-qr-depois');
+          await Host.conferir(
+            'o leitor de QR abre dentro do app',
+            leitor['abriu'] == true,
+            '${leitor['tela']}',
+          );
+          await Host.conferir(
+            'o QR lido abre o cartão de rua',
+            leitor['leu'] == true &&
+                await esperar(
+                  tester,
+                  find.byType(StreetCardByIdScreen),
+                  limite: const Duration(seconds: 10),
+                ),
+          );
+          await voltar();
+        });
+      }
 
       // Deixa um trajeto ligado: `depois.py` fecha o app e confere de fora.
       await etapa('deixar gravando', () async {

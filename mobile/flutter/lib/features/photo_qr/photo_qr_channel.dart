@@ -1,8 +1,8 @@
 /// Foto e QR pelo canal nativo `br.com.mapasjw.cartas/photo_qr`.
 ///
 /// iOS: PHPicker, câmera do sistema e leitor próprio (AVFoundation). Android:
-/// seletor de fotos e câmera do sistema; o QR é lido pela câmera do aparelho,
-/// porque a plataforma não tem leitor e o app não ganha biblioteca só para isso.
+/// seletor de fotos, câmera do sistema e leitor do Google Play Services; se ele
+/// não estiver disponível, a câmera do aparelho lê o QR.
 /// As fotos voltam em JPEG com até 1600 px.
 library;
 
@@ -28,6 +28,9 @@ class PhotoQrException implements Exception {
   /// Câmera negada: oferecer "Abrir ajustes".
   bool get cameraDenied => code == 'camera_denied';
 
+  /// O leitor não abre neste aparelho: usar [PhotoQr.openCamera].
+  bool get scannerUnavailable => code == 'scanner_unavailable';
+
   @override
   String toString() => message;
 }
@@ -37,8 +40,9 @@ abstract class PhotoQr {
   Future<PickedPhoto?> pickPhoto();
   Future<PickedPhoto?> takePhoto();
 
-  /// O app lê o QR sozinho (iPhone). Se não, [openCamera] abre a do aparelho.
-  bool get readsQrInApp;
+  /// Deixa o leitor pronto (no Android ele é baixado na primeira vez). false:
+  /// não dá para ler dentro do app agora, e [openCamera] abre a do aparelho.
+  Future<bool> prepareScanner();
 
   /// Texto lido do QR, ou null quando a pessoa fecha o leitor.
   Future<String?> scanQr();
@@ -88,7 +92,14 @@ class MethodChannelPhotoQr implements PhotoQr {
       _photo(await _call<Object>('takePhoto'));
 
   @override
-  bool get readsQrInApp => defaultTargetPlatform == TargetPlatform.iOS;
+  Future<bool> prepareScanner() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      return await _call<bool>('prepareScanner') ?? false;
+    } on PhotoQrException {
+      return false;
+    }
+  }
 
   @override
   Future<void> openCamera() => _call<bool>('openCamera');

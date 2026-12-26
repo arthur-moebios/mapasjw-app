@@ -60,7 +60,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
+          pre-emulator-launch-script: bash mobile/e2e/cena.sh
           script: bash mobile/e2e/lancamento.sh "$RUNNER_TEMP/saida"
       - uses: actions/upload-artifact@v4
         if: always()

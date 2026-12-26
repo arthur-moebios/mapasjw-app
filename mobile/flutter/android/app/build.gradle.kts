@@ -65,6 +65,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // Leitor de QR do cartão (PhotoAndQrChannel). Roda no Play Services do aparelho.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+}
+
 flutter {
     source = "../.."
 }

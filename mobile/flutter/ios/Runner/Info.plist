@@ -40,7 +40,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>O Mapas JW usa a câmera para ler o QR do cartão e para tirar a sua foto de perfil.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>O Mapas JW usa sua localização durante o registro do trajeto para mostrar o caminho percorrido no território escolhido.</string>
+	<string>O Mapas JW usa sua localização para mostrar onde você está no mapa e, quando você inicia um trajeto, para registrar o caminho percorrido no território escolhido.</string>
 	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
 	<dict>
 		<key>TrajetoPreciso</key>

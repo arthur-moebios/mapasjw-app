@@ -92,8 +92,9 @@ Cartas) · Conta, módulos com folha de seções aberta pelo título, listas em 
   ficou sem sinal é aceito por até 72 h.
 - **Como chegar** (`ui/directions.dart`): Google Maps, Waze e Mapas da Apple por link https; lembra a última escolha.
 - **Trecho A→B** (`lib/features/street_segment`): mesmo cálculo do site; "Estou aqui" usa a posição como ponto A ou B.
-- **Foto e QR**: canal nativo próprio (`PhotoAndQrChannel` em Swift e Kotlin), sem plugin nem biblioteca nova. O iPhone lê o QR dentro do
-  app; no Android quem lê é a câmera do aparelho (leitor próprio exigiria a biblioteca `play-services-code-scanner`, a aprovar).
+- **Foto e QR**: canal nativo próprio (`PhotoAndQrChannel` em Swift e Kotlin), sem plugin. Os dois leem o QR dentro do app: o iPhone com o
+  AVFoundation, o Android com o leitor do Google (`play-services-code-scanner`, aprovado em 26/12/2026), que roda no Play Services e não pede a
+  permissão da câmera. O Play Services baixa o leitor na primeira vez (o app pede ao abrir e, se faltar, ao tocar). Sem ele, abre a câmera do celular.
 - **Uma leitura de GPS por vez** (`position_hub.dart`): o plugin entrega a mesma leitura a quem pede depois. O hub deixa o gravador
   mandar (segundo plano) mesmo com um mapa aberto antes; mapas e "Estou aqui" recebem as mesmas posições. Não ouvir o plugin direto.
 
@@ -109,6 +110,7 @@ aparelho: move o GPS, manda o app para segundo plano, corta a internet e tira fo
 - Ler: baixe os artefatos `e2e-ios` e `e2e-android` (`resultado.json`, fotos e log). Um passo reprovado reprova a execução.
 - Versão de lançamento: `mobile/ci/app-lancamento.yml` (`gh workflow run app-lancamento.yml` no espelho). Rode antes de publicar: o serviço em
   segundo plano e os plugins ligados podem se comportar diferente da versão de depuração.
+- QR: `mobile/e2e/cena.sh` põe `qr-cartao.png` (endereço fictício) na frente da câmera do emulador; o leitor do Google precisa lê-lo.
 - Tela sem aparelho: `flutter test tool/capturas/<area>_test.dart --dart-define=CAPTURAS=/pasta` desenha as telas em PNG.
 
 ## Carrinho: Meu dia, "Só mulheres" e Campo somente leitura

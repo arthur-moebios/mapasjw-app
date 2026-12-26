@@ -57,6 +57,7 @@ ESTADO = {"offline": False, "erro": None, "pontos": [], "pedidos": [], "gravacoe
 AGORA = {}  # última posição mandada para o aparelho
 MARCADOS = []  # pontos criados pelo app com "Marcar aqui"
 AQUI = {}  # ruas marcadas no Meu grupo: {cartao: {"ruas": [...], "trechos": [...]}}
+QR_DO_CARTAO = "https://exemplo.com/tr/cartao-ficticio"  # o que está escrito em qr-cartao.png
 CAMINHADA = {"parar": threading.Event(), "thread": None}
 
 
@@ -150,6 +151,40 @@ def fechar(forcar=False):
     adb("shell", "input", "swipe", "540", "1300", "540", "150", "180")
     time.sleep(3)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
+
+
+def vigiar_leitor():
+    """Android: espera o leitor de QR do Google abrir por cima do app, fotografa e dá tempo de ele ler o QR da cena.
+
+    Com o leitor aberto o app não desenha, então quem acompanha é o servidor. Se nada for lido, fecha o leitor.
+    """
+    ESTADO["leitor"] = leitor = {"abriu": False, "leu": False, "fim": False, "tela": ""}
+
+    def na_frente():
+        r = adb("shell", "dumpsys", "activity", "activities").stdout.decode("utf-8", "ignore")
+        return next((linha.strip() for linha in r.split("\n") if "ResumedActivity" in linha), "")
+
+    def acompanhar():
+        fim = time.time() + 100
+        while time.time() < fim and not leitor["abriu"]:
+            leitor["tela"] = na_frente()
+            leitor["abriu"] = "com.google.android.gms" in leitor["tela"]
+            time.sleep(1)
+        if leitor["abriu"]:
+            fim = time.time() + 40
+            time.sleep(2)
+            foto("qr-leitor")
+            while time.time() < fim and "com.google.android.gms" in na_frente():
+                time.sleep(1)
+            if "com.google.android.gms" in na_frente():
+                foto("qr-leitor-sem-ler")
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(4)
+        leitor["leu"] = ESTADO.get("qr") == QR_DO_CARTAO
+        registrar(f"leitor de QR: {leitor}")
+        leitor["fim"] = True
+
+    threading.Thread(target=acompanhar, daemon=True).start()
 
 
 def servico_ativo():
@@ -425,6 +460,9 @@ def api(metodo, caminho, q, corpo):
         r = resumo_cartao(cid)
         return 200, {"street_card": {**r, "can_test_route": True, "test_route_points_count": 0, "route_recording": {"permitido": True, "motivo": "Trajeto liberado.", "de": None, "ate": None}, "streets": r["street_lines"],
                                      "entrances": [], "recorded_routes": [], "recorded_route_users": [], "territory_details": None}}
+    if c == "/qr":
+        ESTADO["qr"] = corpo.get("text")
+        return (200, {"type": "street_card", "id": 11}) if corpo.get("text") == QR_DO_CARTAO else (422, {"message": "Esse QR não é do Mapas JW."})
     if c == "/letters/condominiums":
         return 200, {"congregation_id": 1, "campaign": {"id": 1, "name": "Normal", "slug": "normal", "is_open": True}, "condominiums": condominios()}
     return 200, {}
@@ -463,6 +501,10 @@ class Pedido(BaseHTTPRequestHandler):
                 threading.Timer(d["por"], primeiro_plano).start()
         elif acao == "primeiro-plano":
             primeiro_plano()
+        elif acao == "vigiar-leitor":
+            vigiar_leitor()
+        elif acao == "leitor":
+            return ESTADO.get("leitor") or {}
         elif acao == "fechar":
             fechar(d.get("forcar", False))
         elif acao == "fase":

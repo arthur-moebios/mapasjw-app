@@ -117,7 +117,7 @@ Widget featureApp(
 
 /// Foto e QR de mentira: o teste decide o que o canal nativo devolve.
 class FakePhotoQr implements PhotoQr {
-  FakePhotoQr({this.photo, this.qr, this.error, this.readsQrInApp = true});
+  FakePhotoQr({this.photo, this.qr, this.error, this.ready});
 
   PickedPhoto? photo;
   String? qr;
@@ -139,9 +139,11 @@ class FakePhotoQr implements PhotoQr {
     return photo;
   }
 
-  /// `false` é o Android: a câmera do aparelho é quem lê.
+  /// Quando o leitor fica pronto; null = já está.
+  Future<bool>? ready;
+
   @override
-  final bool readsQrInApp;
+  Future<bool> prepareScanner() => ready ?? Future.value(true);
 
   @override
   Future<void> openCamera() async {

@@ -8,9 +8,19 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -19,17 +29,34 @@ import java.io.File
 import java.io.InputStream
 
 /**
- * Canal `br.com.mapasjw.cartas/photo_qr`: escolher foto, tirar foto e abrir a
- * câmera do aparelho (que lê o QR do cartão).
+ * Canal `br.com.mapasjw.cartas/photo_qr`: escolher foto, tirar foto e ler o QR
+ * do cartão com o leitor do Google Play Services, que não pede a permissão da
+ * câmera. Sem ele, `openCamera` abre a câmera do aparelho.
  * As fotos voltam reduzidas (até 1600 px no lado maior) em JPEG.
  */
 class PhotoAndQrChannel(private val activity: Activity) {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingCameraFile: File? = null
+    private val scanner by lazy {
+        GmsBarcodeScanning.getClient(
+            activity,
+            GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .enableAutoZoom()
+                .build(),
+        )
+    }
 
     fun register(messenger: BinaryMessenger) {
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
             onCall(call, result)
+        }
+        try {
+            // O leitor é baixado pelo Play Services quando for boa hora, para já
+            // estar pronto na rua. Se não der, prepareScanner baixa no toque.
+            ModuleInstall.getClient(activity).deferredInstall(scanner)
+        } catch (_: Exception) {
+            // Aparelho sem Play Services: a câmera do aparelho lê o QR.
         }
     }
 
@@ -37,6 +64,8 @@ class PhotoAndQrChannel(private val activity: Activity) {
         when (call.method) {
             "pickPhoto" -> pickPhoto(result)
             "takePhoto" -> takePhoto(result)
+            "prepareScanner" -> prepareScanner(result)
+            "scanQr" -> scanQr(result)
             "openCamera" -> openCamera(result)
             "openSettings" -> {
                 try {
@@ -118,9 +147,60 @@ class PhotoAndQrChannel(private val activity: Activity) {
     }
 
     /**
-     * O Android não tem leitor de QR na plataforma: a câmera do aparelho lê o
-     * código e mostra o link. Ler dentro do app pediria uma biblioteca nova.
+     * Responde true quando o leitor já pode abrir, baixando-o se for a primeira
+     * vez, e false quando este aparelho não consegue tê-lo agora.
      */
+    private fun prepareScanner(result: MethodChannel.Result) {
+        val clock = Handler(Looper.getMainLooper())
+        var answered = false
+        fun answer(ready: Boolean) = activity.runOnUiThread {
+            if (!answered) {
+                answered = true
+                clock.removeCallbacksAndMessages(null)
+                result.success(ready)
+            }
+        }
+        try {
+            val modules = ModuleInstall.getClient(activity)
+            val listener = InstallStatusListener { update ->
+                when (update.installState) {
+                    InstallState.STATE_COMPLETED -> answer(true)
+                    InstallState.STATE_FAILED, InstallState.STATE_CANCELED -> answer(false)
+                }
+            }
+            clock.postDelayed({
+                modules.unregisterListener(listener)
+                answer(false)
+            }, SCANNER_DOWNLOAD_LIMIT_MS)
+            modules.installModules(
+                ModuleInstallRequest.newBuilder().addApi(scanner).setListener(listener).build(),
+            )
+                .addOnSuccessListener { if (it.areModulesAlreadyInstalled()) answer(true) }
+                .addOnFailureListener { answer(false) }
+        } catch (_: Exception) {
+            answer(false)
+        }
+    }
+
+    private fun scanQr(result: MethodChannel.Result) {
+        if (!begin(result)) return
+        try {
+            scanner.startScan()
+                .addOnSuccessListener { finish(it.rawValue) }
+                .addOnCanceledListener { finish(null) }
+                .addOnFailureListener { error ->
+                    if ((error as? MlKitException)?.errorCode == MlKitException.CODE_SCANNER_CANCELLED) {
+                        finish(null)
+                    } else {
+                        fail("scanner_unavailable", SCANNER_UNAVAILABLE)
+                    }
+                }
+        } catch (_: Exception) {
+            fail("scanner_unavailable", SCANNER_UNAVAILABLE)
+        }
+    }
+
+    /** Reserva para quando o leitor não abre: a câmera do aparelho lê e mostra o link. */
     private fun openCamera(result: MethodChannel.Result) {
         try {
             activity.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
@@ -215,5 +295,7 @@ class PhotoAndQrChannel(private val activity: Activity) {
         private const val PICK_REQUEST = 8311
         private const val CAMERA_REQUEST = 8312
         private const val MAX_SIDE = 1600
+        private const val SCANNER_DOWNLOAD_LIMIT_MS = 60_000L
+        private const val SCANNER_UNAVAILABLE = "O leitor de QR não abriu neste aparelho."
     }
 }

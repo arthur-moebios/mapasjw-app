@@ -52,13 +52,24 @@ void main() {
     expect(await MethodChannelPhotoQr().scanQr(), isNull);
   });
 
-  test('só o iPhone lê o QR dentro do app', () {
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    expect(MethodChannelPhotoQr().readsQrInApp, isTrue);
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    expect(MethodChannelPhotoQr().readsQrInApp, isFalse);
-  });
+  test(
+    'no iPhone o leitor já vem pronto; no Android quem diz é o aparelho',
+    () async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      expect(await MethodChannelPhotoQr().prepareScanner(), isTrue);
+      expect(calls, isEmpty);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      mock((call) async => true);
+      expect(await MethodChannelPhotoQr().prepareScanner(), isTrue);
+      mock((call) async => false);
+      expect(await MethodChannelPhotoQr().prepareScanner(), isFalse);
+      mock((call) async => throw PlatformException(code: 'x'));
+      expect(await MethodChannelPhotoQr().prepareScanner(), isFalse);
+      expect(calls, everyElement('prepareScanner'));
+    },
+  );
 
   test('erro nativo vira PhotoQrException com a mensagem; câmera negada é reconhecida', () async {
     mock(

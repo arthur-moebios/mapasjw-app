@@ -38,7 +38,7 @@ class QrUrl extends QrTarget {
   final Uri url;
 }
 
-/// Android: a câmera do aparelho lê o QR e mostra o link do cartão.
+/// Android sem o leitor do Google: a câmera do aparelho lê o QR e mostra o link.
 Future<void> _readWithPhoneCamera(BuildContext context, PhotoQr photoQr) async {
   final go = await AppDialog.confirm(
     context,
@@ -61,12 +61,22 @@ Future<void> _readWithPhoneCamera(BuildContext context, PhotoQr photoQr) async {
 /// aviso; câmera negada oferece abrir os ajustes.
 Future<void> scanAndOpenQr(BuildContext context, WidgetRef ref) async {
   final photoQr = ref.read(photoQrProvider);
-  if (!photoQr.readsQrInApp) return _readWithPhoneCamera(context, photoQr);
+  final ready = await AppDialog.waitFor(
+    context,
+    photoQr.prepareScanner(),
+    title: 'Preparando o leitor',
+    message: 'Na primeira vez ele precisa ser baixado. Se a internet estiver fraca, use a câmera do celular.',
+    insteadLabel: 'Usar a câmera',
+    instead: false,
+  );
+  if (ready == null || !context.mounted) return;
+  if (!ready) return _readWithPhoneCamera(context, photoQr);
   final String? text;
   try {
     text = await photoQr.scanQr();
   } on PhotoQrException catch (e) {
     if (!context.mounted) return;
+    if (e.scannerUnavailable) return _readWithPhoneCamera(context, photoQr);
     if (e.cameraDenied) {
       final open = await AppDialog.confirm(
         context,

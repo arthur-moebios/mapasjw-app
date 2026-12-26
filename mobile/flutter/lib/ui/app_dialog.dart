@@ -5,6 +5,8 @@
 /// `AppDialog.notice(context, title:, message:)`; `AppDialog.askText(context, title:, label:)`.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -71,6 +73,41 @@ class AppDialog {
       ],
     ),
   );
+
+  /// Espera [work] e devolve o resultado. O diálogo só aparece se demorar.
+  /// null = cancelou; [instead] = a pessoa preferiu a outra saída.
+  static Future<T?> waitFor<T extends Object>(
+    BuildContext context,
+    Future<T> work, {
+    required String title,
+    required String insteadLabel,
+    required T instead,
+    String? message,
+    String cancelLabel = 'Cancelar',
+    Duration after = const Duration(milliseconds: 600),
+  }) async {
+    final slow = Completer<T?>();
+    final timer = Timer(after, () => slow.complete(null));
+    final T? quick;
+    try {
+      quick = await Future.any([work, slow.future]);
+    } finally {
+      timer.cancel();
+    }
+    if (quick != null || !context.mounted) return quick;
+    return showDialog<T>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _Waiting<T>(
+        work: work,
+        title: title,
+        message: message,
+        cancelLabel: cancelLabel,
+        insteadLabel: insteadLabel,
+        instead: instead,
+      ),
+    );
+  }
 
   /// Pede um texto. null = cancelou.
   static Future<String?> askText(
@@ -187,6 +224,66 @@ class _Shell extends StatelessWidget {
       ),
     );
   }
+}
+
+class _Waiting<T extends Object> extends StatefulWidget {
+  const _Waiting({
+    required this.work,
+    required this.title,
+    required this.message,
+    required this.cancelLabel,
+    required this.insteadLabel,
+    required this.instead,
+  });
+
+  final Future<T> work;
+  final String title;
+  final String? message;
+  final String cancelLabel;
+  final String insteadLabel;
+  final T instead;
+
+  @override
+  State<_Waiting<T>> createState() => _WaitingState<T>();
+}
+
+class _WaitingState<T extends Object> extends State<_Waiting<T>> {
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.work.then(_close, onError: (Object _) => _close(widget.instead));
+  }
+
+  /// Fecha uma vez só: o trabalho pode terminar enquanto o diálogo já sai.
+  void _close(T? value) {
+    if (_closed || !mounted) return;
+    _closed = true;
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    onPopInvokedWithResult: (didPop, _) => _closed = _closed || didPop,
+    child: _Shell(
+      title: widget.title,
+      message: widget.message,
+      body: const LinearProgressIndicator(),
+      actions: [
+        AppButton.secondary(
+          label: widget.cancelLabel,
+          onPressed: () => _close(null),
+          expand: true,
+        ),
+        AppButton.primary(
+          label: widget.insteadLabel,
+          onPressed: () => _close(widget.instead),
+          expand: true,
+        ),
+      ],
+    ),
+  );
 }
 
 class _AskText extends StatefulWidget {
