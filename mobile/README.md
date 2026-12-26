@@ -105,6 +105,8 @@ aparelho: move o GPS, manda o app para segundo plano, corta a internet e tira fo
 - No Android a chave do mapa é fictícia e o Google não desenha nada (fundo liso); os desenhos se conferem nas fotos do iPhone.
 - O `integration_test` é acrescentado só na máquina de prova (`mobile/e2e/preparar.sh`): no pubspec do app ele iria ligado no IPA publicado.
 - Ler: baixe os artefatos `e2e-ios` e `e2e-android` (`resultado.json`, fotos e log). Um passo reprovado reprova a execução.
+- Versão de lançamento: `mobile/ci/app-lancamento.yml` (`gh workflow run app-lancamento.yml` no espelho). Rode antes de publicar: o serviço em
+  segundo plano e os plugins ligados podem se comportar diferente da versão de depuração.
 - Tela sem aparelho: `flutter test tool/capturas/<area>_test.dart --dart-define=CAPTURAS=/pasta` desenha as telas em PNG.
 
 ## Carrinho: Meu dia, "Só mulheres" e Campo somente leitura

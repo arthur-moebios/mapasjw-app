@@ -1,0 +1,70 @@
+name: Mapas JW versão de lançamento no Android emulado
+
+# O roteiro ponta a ponta roda a versão de depuração. Esta prova instala a de
+# lançamento (compilada como a publicada) com uma conta já conectada e confere
+# se abre, grava à vista e em segundo plano e não cai. Nada é publicado.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['e2e/lancamento*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android de lançamento
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Liberar a virtualização
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compilar os dois APKs
+        run: |
+          set -euo pipefail
+          url=--dart-define=MAPASJW_API_BASE_URL=http://127.0.0.1:8099/api
+          bash mobile/e2e/preparar.sh
+          cd mobile/flutter
+          flutter build apk --debug --target-platform android-x64 -t integration_test/entrar_test.dart $url
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/entrar.apk"
+          # A de lançamento sai do pubspec de verdade, sem o integration_test. Vai assinada com a
+          # chave pública de depuração do SDK, só para instalar por cima da primeira.
+          git checkout -- pubspec.yaml pubspec.lock && flutter pub get
+          chave="$(find "$HOME" -name debug.keystore -print -quit)"; test -n "$chave"
+          export MAPASJW_KEYSTORE_PATH="$chave" MAPASJW_KEY_ALIAS=androiddebugkey MAPASJW_STORE_PASSWORD=android MAPASJW_KEY_PASSWORD=android
+          flutter build apk --release --target-platform android-x64 --build-name 9.9.9 --build-number 9009009 $url
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/lancamento.apk"
+      - name: Rodar o roteiro no emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          # Android 14: o roteiro ponta a ponta já cobre o 15, que desenha as faixas do sistema de outro jeito.
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash mobile/e2e/lancamento.sh "$RUNNER_TEMP/saida"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-android
+          path: ${{ runner.temp }}/saida
+          retention-days: 5

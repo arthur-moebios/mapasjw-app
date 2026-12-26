@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_colors.dart';
 import 'app_chip.dart';
 import 'app_icon.dart';
+import 'app_system_bars.dart';
 
 class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   const AppTopBar({
@@ -41,11 +42,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final back = showBack || onBack != null;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
+      value: appSystemBars,
       child: Container(
         decoration: const BoxDecoration(
           color: Colors.white,

@@ -1,5 +1,6 @@
 import 'package:cartas/ui/ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _host(
@@ -28,6 +29,39 @@ Future<void> _host(
 Rect _b(String d) => parseSvgIcon('<path d="$d"></path>').getBounds();
 
 void main() {
+  testWidgets('faixas do sistema na cor do app, com e sem barra de título', (
+    tester,
+  ) async {
+    Future<SystemUiOverlayStyle?> style(Widget screen) async {
+      SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: ThemeData(platform: TargetPlatform.android),
+          builder: (_, child) => AppSystemBars(child: child!),
+          home: screen,
+        ),
+      );
+      await tester.pumpAndSettle();
+      return SystemChrome.latestStyle;
+    }
+
+    // Entrada (sem título), telas com título e folha aberta por cima.
+    for (final screen in const <Widget>[
+      Scaffold(body: Text('Entrar')),
+      Scaffold(
+        appBar: AppTopBar(title: 'Casa em casa'),
+        body: SizedBox(),
+      ),
+    ]) {
+      final s = await style(screen);
+      expect(s?.statusBarColor, Colors.transparent);
+      expect(s?.statusBarIconBrightness, Brightness.dark);
+      expect(s?.systemNavigationBarColor, Colors.white);
+      expect(s?.systemNavigationBarIconBrightness, Brightness.dark);
+    }
+  });
+
   group('AppIcon: leitor de SVG', () {
     test('M L H V Z absolutos e relativos', () {
       expect(_b('M3 3h4v4H3z'), const Rect.fromLTRB(3, 3, 7, 7));

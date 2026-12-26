@@ -37,7 +37,7 @@ class MapasJwApp extends StatelessWidget {
           textScaler: MediaQuery.textScalerOf(context)
               .clamp(maxScaleFactor: 1.3),
         ),
-        child: child!,
+        child: AppSystemBars(child: child!),
       ),
       home: const _AppGate(),
     );
