@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       roteiro:
-        description: Arquivo em integration_test/
+        description: Arquivo em mobile/e2e/roteiro/
         type: string
         default: app_test.dart
   push:
@@ -35,9 +35,8 @@ jobs:
           flutter-version: '3.47.7'
           channel: stable
           cache: true
-      - name: Dependências
-        working-directory: mobile/flutter
-        run: flutter pub get
+      - name: Dependências e roteiro
+        run: bash mobile/e2e/preparar.sh
       - name: Compilar, instalar e rodar o roteiro
         run: bash mobile/e2e/ios.sh "$ROTEIRO" "$RUNNER_TEMP/saida"
       - uses: actions/upload-artifact@v4
@@ -68,9 +67,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Compilar o APK de teste
-        working-directory: mobile/flutter
         run: |
-          flutter pub get
+          bash mobile/e2e/preparar.sh
+          cd mobile/flutter
           flutter build apk --debug --target-platform android-x64 -t "$ROTEIRO" --dart-define=MAPASJW_API_BASE_URL=http://127.0.0.1:8099/api
       - name: Rodar o roteiro no emulador
         uses: reactivecircus/android-emulator-runner@v2

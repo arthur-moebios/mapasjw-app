@@ -98,11 +98,12 @@ Cartas) · Conta, módulos com folha de seções aberta pelo título, listas em 
 ## Prova em iPhone e Android simulados
 
 `mobile/ci/app-e2e.yml` roda no espelho: liga um iPhone simulado e um Android emulado, instala o app com o roteiro
-`mobile/flutter/integration_test/app_test.dart` e um servidor falso (`mobile/e2e/servidor.py`, dados fictícios) que também comanda o
+`mobile/e2e/roteiro/app_test.dart` e um servidor falso (`mobile/e2e/servidor.py`, dados fictícios) que também comanda o
 aparelho: move o GPS, manda o app para segundo plano, corta a internet e tira fotos da tela. Nada é publicado.
 
 - Disparar: push num ramo `e2e/<nome>` do espelho ou `gh workflow run app-e2e.yml -R arthur-moebios/mapasjw-app`.
 - No Android a chave do mapa é fictícia e o Google não desenha nada (fundo liso); os desenhos se conferem nas fotos do iPhone.
+- O `integration_test` é acrescentado só na máquina de prova (`mobile/e2e/preparar.sh`): no pubspec do app ele iria ligado no IPA publicado.
 - Ler: baixe os artefatos `e2e-ios` e `e2e-android` (`resultado.json`, fotos e log). Um passo reprovado reprova a execução.
 - Tela sem aparelho: `flutter test tool/capturas/<area>_test.dart --dart-define=CAPTURAS=/pasta` desenha as telas em PNG.
 
