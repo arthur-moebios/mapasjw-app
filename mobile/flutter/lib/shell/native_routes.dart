@@ -16,6 +16,7 @@ import '../screens/designations_screen.dart';
 import '../screens/field_locations_screen.dart';
 import '../screens/field_outings_screen.dart';
 import '../screens/field_public_view_screen.dart';
+import '../screens/field_schedule_export_screen.dart';
 import '../screens/follow_up_screen.dart';
 import '../screens/letters_map_screen.dart';
 import '../screens/letters_screen.dart';
@@ -40,7 +41,6 @@ int? _id(Map<String, String> p, List<String> keys) {
 }
 
 Widget? _streetCards(Map<String, String> p) => const StreetCardsScreen();
-Widget? _outings(Map<String, String> p) => const FieldOutingsScreen();
 Widget? _people(Map<String, String> p) => const PeopleScreen();
 
 final Map<String, _Build> _native = {
@@ -66,9 +66,10 @@ final Map<String, _Build> _native = {
   'cartas.cec.s13': (p) => const FollowUpScreen(section: FollowUpSection.s13),
   'cartas.pessoas.dirigentes': (p) =>
       const FollowUpScreen(section: FollowUpSection.leaders),
-  'cartas.cec.calendario': _outings,
-  'cartas.cec.saidas.index': _outings,
-  'cartas.cec.exportar': _outings,
+  'cartas.cec.calendario': (p) => const FieldOutingsScreen(),
+  'cartas.cec.saidas.index': (p) =>
+      const FieldOutingsScreen(initialView: OutingsView.list),
+  'cartas.cec.exportar': (p) => const FieldScheduleExportScreen(),
   'cartas.cec.locais.index': (p) => const FieldLocationsScreen(),
   'cartas.cec.meu-grupo': (p) => const MyGroupScreen(),
   'cartas.campo': (p) => const FieldPublicViewScreen(),

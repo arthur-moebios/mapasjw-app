@@ -198,6 +198,39 @@ Future<void> main() async {
         await Host.foto('10c-ponto-no-mapa');
       });
 
+      // Cada item do menu tem a sua tela: Calendário, Saídas e Exportar
+      // programação já caíram na mesma.
+      await etapa('campo', () async {
+        Future<void> secao(String rota, String foto) async {
+          await tocar(_chave('titulo-secao'), 'título da seção');
+          await tocar(_chave('secao-$rota'), 'seção $rota');
+          await passar(tester, const Duration(seconds: 3));
+          await Host.foto(foto);
+        }
+
+        final agora = DateTime.now().toIso8601String().substring(0, 10);
+        final diaNoMes = _chave('dia-$agora');
+        final exportar = find.text('Compartilhar PDF');
+        await secao('cartas.cec.calendario', '10d-calendario');
+        await Host.conferir(
+          'Calendário abre o mês',
+          diaNoMes.evaluate().isNotEmpty && exportar.evaluate().isEmpty,
+        );
+        await secao('cartas.cec.saidas.index', '10e-saidas');
+        await Host.conferir(
+          'Saídas abre em lista',
+          diaNoMes.evaluate().isEmpty &&
+              find.text('Praça Central').evaluate().isNotEmpty,
+        );
+        await secao('cartas.cec.exportar', '10f-exportar');
+        await rolarAte(exportar);
+        await Host.conferir(
+          'Exportar programação abre a exportação',
+          exportar.evaluate().isNotEmpty && diaNoMes.evaluate().isEmpty,
+        );
+        await Host.foto('10g-exportar-fim');
+      });
+
       await etapa('grupo', () async {
         await tocar(_chave('aba-inicio'), 'aba Início');
         await tocar(_chave('atalho-grupo'), 'atalho do grupo');
@@ -281,10 +314,21 @@ Future<void> main() async {
           vista > 0,
           '$vista pontos',
         );
+        // Ainda no primeiro lado (420 m), a tela tem de mostrar o que o GPS
+        // andou. Número fixo não serve: no iPhone simulado ele anda devagar.
+        final naTela = estado().routeMeters;
+        final gps = await Host.pedir('onde');
+        final andou = distanceBetween(
+          const LatLng(-15.79, -47.89),
+          LatLng(
+            (gps['lat'] as num).toDouble(),
+            (gps['lng'] as num).toDouble(),
+          ),
+        );
         await Host.conferir(
-          'distância aparece na tela',
-          estado().routeMeters > 60,
-          '${estado().routeMeters.round()} m',
+          'a distância na tela é a que o GPS andou',
+          andou > 30 && (naTela - andou).abs() < 25,
+          '${naTela.round()} m na tela, ${andou.round()} m no GPS',
         );
 
         await Host.pedir('segundo-plano', {'por': 65});

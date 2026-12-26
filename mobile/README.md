@@ -70,6 +70,8 @@ Cartas) · Conta, módulos com folha de seções aberta pelo título, listas em 
   mudar no site muda no app sem versão nova. Cada item traz `route` (nome da rota do site), `params` e `url`.
 - `lib/shell/native_routes.dart` liga rota → tela nativa. O que não está lá abre no navegador do aparelho. Para tornar uma seção
   nativa: criar a tela e registrar a rota ali.
+- **Cada item do menu tem a sua tela.** `test/native_routes_test.dart` reprova dois itens que caiam na mesma. Calendário abre o mês,
+  Saídas abre a mesma agenda em lista (`OutingsView`) e Exportar programação é tela própria (`field_schedule_export_screen.dart`).
 - `lib/ui/` tem as peças (`AppPage`, `AppListRow`, `AppSheet`, `AppDialog`, `AppStatusChip`…). Tela nova usa só essas peças; as regras
   de uso são as mesmas de `docs/cartas-app-ui.md`.
 - `GET /home`, `/pending`, `/search`, `/profile`, `/my-group` alimentam Início, Pendências, busca, Meu perfil e Meu grupo. Contrato completo

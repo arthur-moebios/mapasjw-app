@@ -13,10 +13,12 @@ import json
 import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -214,6 +216,15 @@ def saida(sid, dias, hora, local, dirigente):
     }
 
 
+def folha():
+    """PNG simples no lugar da folha da programação: faixa verde e linhas."""
+    largura, altura = 600, 420
+    linha = lambda cor: b"\0" + bytes(cor) * largura
+    corpo = b"".join(linha((15, 92, 74) if y < 70 else (223, 231, 228) if y % 70 < 2 else (255, 255, 255)) for y in range(altura))
+    parte = lambda tipo, dados: struct.pack(">I", len(dados)) + tipo + dados + struct.pack(">I", zlib.crc32(tipo + dados))
+    return b"\x89PNG\r\n\x1a\n" + parte(b"IHDR", struct.pack(">IIBBBBB", largura, altura, 8, 2, 0, 0, 0)) + parte(b"IDAT", zlib.compress(corpo)) + parte(b"IEND", b"")
+
+
 def segmentos(cid, nome):
     return [t for t in AQUI.get(cid, {}).get("trechos", []) if t["street"] == nome]
 
@@ -274,7 +285,7 @@ def casca():
                     ("Visão geral", [secao("Em aberto", "cartas.cec.aberto"), secao("Conciliação", "cartas.cec.conciliacao")]),
                     ("Operação", [secao("Cartões", "cartas.cec.ruas.index"), secao("Mapa", "cartas.cec.mapa")]),
                     ("Planejamento", [secao("Calendário", "cartas.cec.calendario"), secao("Saídas", "cartas.cec.saidas.index"), secao("Grupos", "cartas.cec.grupos.index")]),
-                    ("Relatórios", [secao("S-13-T", "cartas.cec.s13"), secao("Cobertura", "cartas.cobertura.cec")]),
+                    ("Relatórios", [secao("S-13-T", "cartas.cec.s13"), secao("Exportar programação", "cartas.cec.exportar"), secao("Cobertura", "cartas.cobertura.cec")]),
                     ("Ajustes", [secao("Locais", "cartas.cec.locais.index"), secao("Pontos", "cartas.cec.pontos.index")])]),
                 modulo("carrinho", "Carrinho", "Turnos, petições e escala", "cartas.tpl.index", [
                     ("Visão geral", [secao("Calendário", "cartas.tpl.index")]), ("Planejamento", [secao("Escala automática", "cartas.tpl.escala.index")])]),
@@ -369,6 +380,12 @@ def api(metodo, caminho, q, corpo):
     if c == "/field-outings" and metodo == "GET":
         return 200, {"month": (q.get("month") or [hoje()[:7]])[0], "outings": [saida(101, -6, "09:00", 0, "Bruno Reis"), saida(102, 0, "09:00", 0, "Bruno Reis"), saida(103, 1, "09:00", 1, "Caio Alves")],
                      "patterns": [], "locations": LOCAIS, "groups": [{"id": 1, "name": "Grupo 1"}, {"id": 2, "name": "Grupo 2"}], "leaders": ["Bruno Reis", "Caio Alves"], "permissions": {"can_manage": True, "can_manage_locations": True}}
+    if c == "/field-outings/export-options":
+        de = datetime.date.fromisoformat(q["from"][0])
+        dias = [(de + datetime.timedelta(days=n)).isoformat() for n in (0, 3, 6)]
+        return 200, {"from": q["from"][0], "through": q["through"][0], "days": [{"date": d, "outings_count": 1, "times": ["09:00"]} for d in dias if d <= q["through"][0]]}
+    if c == "/field-outings/export":
+        return 200, folha() if corpo.get("format") == "image" else b"%PDF-1.4\n%%EOF\n"
     if c == "/field-outings/public-view":
         return 200, {"featured": None, "upcoming": []}
     if re.fullmatch(r"/field-outings/\d+/work-candidates", c):
@@ -420,9 +437,10 @@ class Pedido(BaseHTTPRequestHandler):
         pass
 
     def responder(self, status, dados):
-        corpo = json.dumps(dados, ensure_ascii=False).encode()
+        binario = isinstance(dados, bytes)
+        corpo = dados if binario else json.dumps(dados, ensure_ascii=False).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", "application/octet-stream" if binario else "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(corpo)))
         self.end_headers()
         self.wfile.write(corpo)

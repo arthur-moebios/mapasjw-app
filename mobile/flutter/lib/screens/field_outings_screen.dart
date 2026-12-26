@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,21 +9,33 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/mobile_api.dart';
 import '../location/ui/directions.dart';
 import '../models/mobile_models.dart';
-import '../services/field_schedule_share_service.dart';
 import '../state/mobile_app_controller.dart';
 import '../ui/ui.dart';
 import 'card_suggestions_panel.dart';
+import 'field_dates.dart';
+import 'field_schedule_export_screen.dart';
 import 'location_point_picker.dart';
 import 'outing_work_screen.dart';
 
-/// Saídas de campo: calendário do mês, lista do dia, padrões e designações.
+/// Como a seção 0 mostra o mês: calendário com o dia escolhido ou lista de
+/// todas as saídas, dia a dia.
+enum OutingsView { calendar, list }
+
+/// Saídas de campo: calendário ou lista do mês, padrões e designações.
 ///
-/// [initialSection]: 0 calendário, 1 padrões fixos, 2 designações. [now] só
-/// existe para os testes (relógio injetável).
+/// [initialSection]: 0 calendário/lista, 1 padrões fixos, 2 designações.
+/// [initialView] escolhe calendário ou lista na seção 0. [now] só existe para
+/// os testes (relógio injetável).
 class FieldOutingsScreen extends ConsumerStatefulWidget {
-  const FieldOutingsScreen({this.initialSection = 0, this.now, super.key});
+  const FieldOutingsScreen({
+    this.initialSection = 0,
+    this.initialView = OutingsView.calendar,
+    this.now,
+    super.key,
+  });
 
   final int initialSection;
+  final OutingsView initialView;
   final DateTime Function()? now;
 
   @override
@@ -37,7 +48,9 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
   late int _section;
   int? _observedCongregationId;
   int? _selectedServiceYear;
-  bool _isExportingSchedule = false;
+  late OutingsView _view;
+  bool _showPastDays = false;
+  final _scroll = ScrollController();
 
   DateTime _now() => widget.now?.call() ?? DateTime.now();
 
@@ -51,6 +64,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
     _month = DateTime(now.year, now.month);
     _selectedDay = DateTime(now.year, now.month, now.day);
     _section = widget.initialSection;
+    _view = widget.initialView;
     scheduleMicrotask(() {
       if (mounted) {
         ref
@@ -58,6 +72,12 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
             .refreshFieldCalendar(month: _monthKey);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   @override
@@ -89,6 +109,9 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
 
     final calendar = app.fieldCalendar;
     final loadingCurrentMonth = calendar?.month != _monthKey;
+    // O mês não veio (sem internet, por exemplo): o erro aparece no topo e a
+    // tela não afirma que não há saídas.
+    final monthFailed = loadingCurrentMonth && app.fieldCalendarError != null;
     final outings =
         calendar?.outings
             .where((outing) => _sameDate(outing.date, _selectedDay))
@@ -116,18 +139,10 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
         onRefresh: () =>
             controller.refreshFieldCalendar(month: _monthKey, force: true),
         child: ListView(
+          controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            if (_isExportingSchedule)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: LinearProgressIndicator(
-                  minHeight: 3,
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.primarySoft,
-                ),
-              ),
             if (app.fieldCalendarError != null) ...[
               AppErrorState(
                 message: app.fieldCalendarError!,
@@ -146,14 +161,30 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                   onPressed: () => setState(() => _section = 0),
                 ),
               ),
-            if (_section == 0) ...[
-              _monthCard(context, calendar, loadingCurrentMonth),
+            if (_section == 0)
+              AppFilterBar<OutingsView>(
+                padding: const EdgeInsets.only(bottom: 8),
+                selected: _view,
+                onChanged: (view) => setState(() => _view = view),
+                options: const [
+                  AppFilterOption(OutingsView.calendar, 'Calendário'),
+                  AppFilterOption(OutingsView.list, 'Lista'),
+                ],
+              ),
+            if (_section == 0 && _view == OutingsView.list)
+              ..._listView(app, calendar, loadingCurrentMonth, monthFailed)
+            else if (_section == 0) ...[
+              _monthCard(
+                context,
+                calendar,
+                loadingCurrentMonth && !monthFailed,
+              ),
               const SizedBox(height: 18),
               Row(
                 children: [
                   Expanded(
                     child: Text(
-                      _dayTitle(_selectedDay),
+                      fieldDayTitle(_selectedDay),
                       style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
@@ -173,6 +204,8 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
               const SizedBox(height: 10),
               if (app.isLoadingFieldCalendar && loadingCurrentMonth)
                 const AppSkeleton.cards(count: 2)
+              else if (monthFailed)
+                const SizedBox.shrink()
               else if (outings.isEmpty)
                 AppEmpty(
                   icon: AppIcons.calendario,
@@ -213,7 +246,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
     for (final outing in calendar?.outings ?? const <FieldOuting>[]) {
       final date = outing.date;
       if (date != null) {
-        counts[_dateKey(date)] = (counts[_dateKey(date)] ?? 0) + 1;
+        counts[fieldDateKey(date)] = (counts[fieldDateKey(date)] ?? 0) + 1;
       }
     }
     final today = _now();
@@ -222,34 +255,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
       child: Column(
         children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Mês anterior',
-                onPressed: () => _changeMonth(-1),
-                icon: const AppIcon(AppIcons.voltar, color: AppColors.ink),
-              ),
-              Expanded(
-                child: Text(
-                  '${_capital(_monthNames[_month.month - 1])} de ${_month.year}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Próximo mês',
-                onPressed: () => _changeMonth(1),
-                icon: const AppIcon(
-                  AppIcons.chevronDireita,
-                  color: AppColors.ink,
-                ),
-              ),
-            ],
-          ),
+          _monthHeader(),
           Row(
             children: [
               for (final day in _weekdays)
@@ -294,6 +300,35 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
     );
   }
 
+  /// Mês com as setas para ir e voltar (calendário e lista).
+  Widget _monthHeader() {
+    return Row(
+      children: [
+        IconButton(
+          tooltip: 'Mês anterior',
+          onPressed: () => _changeMonth(-1),
+          icon: const AppIcon(AppIcons.voltar, color: AppColors.ink),
+        ),
+        Expanded(
+          child: Text(
+            '${fieldMonthName(_month)} de ${_month.year}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Próximo mês',
+          onPressed: () => _changeMonth(1),
+          icon: const AppIcon(AppIcons.chevronDireita, color: AppColors.ink),
+        ),
+      ],
+    );
+  }
+
   Widget _dayCell(
     int dayNumber,
     int daysInMonth,
@@ -306,13 +341,13 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
     final date = DateTime(_month.year, _month.month, dayNumber);
     final selected = _sameDate(date, _selectedDay);
     final isToday = _sameDate(date, today);
-    final count = counts[_dateKey(date)] ?? 0;
+    final count = counts[fieldDateKey(date)] ?? 0;
     return Semantics(
       button: true,
       selected: selected,
       label: '$dayNumber${count > 0 ? ', $count saída(s)' : ''}',
       child: InkWell(
-        key: ValueKey('dia-${_dateKey(date)}'),
+        key: ValueKey('dia-${fieldDateKey(date)}'),
         borderRadius: BorderRadius.circular(12),
         onTap: () => setState(() => _selectedDay = date),
         child: SizedBox(
@@ -366,6 +401,124 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
         ),
       ),
     );
+  }
+
+  // -------------------------------------------------------------------- Lista
+
+  /// Todas as saídas do mês, dia a dia. No mês atual começa por hoje.
+  List<Widget> _listView(
+    MobileAppState app,
+    FieldCalendarData? calendar,
+    bool loadingCurrentMonth,
+    bool monthFailed,
+  ) {
+    final today = _now();
+    final todayDate = DateTime(today.year, today.month, today.day);
+    final isCurrentMonth =
+        today.year == _month.year && today.month == _month.month;
+    final byDay = <String, List<FieldOuting>>{};
+    for (final outing in calendar?.outings ?? const <FieldOuting>[]) {
+      final date = outing.date;
+      if (date == null ||
+          date.year != _month.year ||
+          date.month != _month.month) {
+        continue;
+      }
+      byDay.putIfAbsent(fieldDateKey(date), () => []).add(outing);
+    }
+    final keys = byDay.keys.toList()..sort();
+    final todayKey = fieldDateKey(todayDate);
+    final past = isCurrentMonth
+        ? keys.where((k) => k.compareTo(todayKey) < 0).toList()
+        : <String>[];
+    final shown = [
+      if (_showPastDays) ...past,
+      ...keys.where((k) => !past.contains(k)),
+    ];
+    final nextMonth = DateTime(_month.year, _month.month + 1);
+
+    return [
+      AppCard(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+        child: _monthHeader(),
+      ),
+      if (loadingCurrentMonth && !monthFailed)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: LinearProgressIndicator(
+            minHeight: 2,
+            color: AppColors.primary,
+            backgroundColor: AppColors.primarySoft,
+          ),
+        ),
+      if (past.isNotEmpty && !_showPastDays)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AppButton.quiet(
+            label: 'Ver dias anteriores (${past.length})',
+            onPressed: () => setState(() => _showPastDays = true),
+          ),
+        ),
+      if (app.isLoadingFieldCalendar && loadingCurrentMonth)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: AppSkeleton.cards(count: 2),
+        )
+      else if (monthFailed)
+        const SizedBox.shrink()
+      else if (shown.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: AppEmpty(
+            icon: AppIcons.calendario,
+            message: isCurrentMonth
+                ? 'Nenhuma saída até o fim do mês.'
+                : 'Nenhuma saída neste mês.',
+            compact: true,
+          ),
+        )
+      else
+        for (final key in shown) ...[
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  fieldDayTitle(byDay[key]!.first.date!),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ),
+              AppStatusChip(
+                byDay[key]!.length == 1
+                    ? '1 saída'
+                    : '${byDay[key]!.length} saídas',
+                AppStatusTone.brand,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final outing in byDay[key]!)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _outingCard(context, outing, calendar!),
+            ),
+        ],
+      if (!loadingCurrentMonth)
+        Align(
+          alignment: Alignment.center,
+          child: AppButton.quiet(
+            label: 'Ver ${fieldMonthNameLower(nextMonth)}',
+            onPressed: () {
+              _changeMonth(1);
+              if (_scroll.hasClients) _scroll.jumpTo(0);
+            },
+          ),
+        ),
+    ];
   }
 
   // ------------------------------------------------------------------- Cartão
@@ -744,7 +897,11 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
         setState(() => _section = 2);
         await _loadDesignations(app);
       case 'export':
-        if (!_isExportingSchedule) await _exportSchedule();
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => FieldScheduleExportScreen(now: widget.now),
+          ),
+        );
     }
   }
 
@@ -893,7 +1050,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
         ),
         const SizedBox(height: 12),
         if (data != null && data.availableYears.isNotEmpty)
-          _PickRow(
+          AppPickRow(
             icon: AppIcons.calendario,
             label: 'Ano de serviço',
             value:
@@ -1114,12 +1271,12 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  _PickRow(
+                  AppPickRow(
                     icon: AppIcons.calendario,
                     label: 'Válido a partir de',
                     value: validFrom == null
                         ? 'Sem data inicial'
-                        : _longDate(validFrom!),
+                        : fieldLongDate(validFrom!),
                     onClear: validFrom == null
                         ? null
                         : () => setSheetState(() => validFrom = null),
@@ -1142,10 +1299,10 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                     },
                   ),
                 ] else
-                  _PickRow(
+                  AppPickRow(
                     icon: AppIcons.calendario,
                     label: 'Data',
-                    value: _longDate(date),
+                    value: fieldLongDate(date),
                     onTap: () async {
                       final picked = await showDatePicker(
                         context: context,
@@ -1157,7 +1314,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                     },
                   ),
                 const SizedBox(height: 8),
-                _PickRow(
+                AppPickRow(
                   icon: AppIcons.relogio,
                   label: 'Horário',
                   value: time.isEmpty ? 'Escolher horário' : time,
@@ -1173,12 +1330,12 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                 ),
                 if (includeWeekdays) ...[
                   const SizedBox(height: 8),
-                  _PickRow(
+                  AppPickRow(
                     icon: AppIcons.calendario,
                     label: 'Válido até',
                     value: validThrough == null
                         ? 'Sem data final'
-                        : _longDate(validThrough!),
+                        : fieldLongDate(validThrough!),
                     onClear: validThrough == null
                         ? null
                         : () => setSheetState(() => validThrough = null),
@@ -1201,7 +1358,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                   ),
                 ],
                 const SizedBox(height: 8),
-                _PickRow(
+                AppPickRow(
                   icon: AppIcons.pino,
                   label: 'Ponto de encontro',
                   value: selectedLocation?.name ?? 'A definir',
@@ -1318,7 +1475,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                   ),
                 const SizedBox(height: 8),
                 if (selectableLeaders.isNotEmpty)
-                  _PickRow(
+                  AppPickRow(
                     icon: AppIcons.pessoa,
                     label: 'Dirigente',
                     value: leader.isEmpty ? 'Sem dirigente definido' : leader,
@@ -1431,13 +1588,13 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                         'weekdays': weekdays.toList()..sort(),
                         'valid_from': validFrom == null
                             ? null
-                            : _dateKey(validFrom!),
+                            : fieldDateKey(validFrom!),
                         'valid_through': validThrough == null
                             ? null
-                            : _dateKey(validThrough!),
+                            : fieldDateKey(validThrough!),
                         if (pattern != null) 'is_active': patternIsActive,
                       } else
-                        'date': _dateKey(date),
+                        'date': fieldDateKey(date),
                       'time': time,
                       'leader': leader.trim(),
                       'notes': notesController.text.trim(),
@@ -1611,10 +1768,10 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _PickRow(
+              AppPickRow(
                 icon: AppIcons.calendario,
                 label: 'De',
-                value: _longDate(start),
+                value: fieldLongDate(start),
                 onTap: () async {
                   final picked = await showDatePicker(
                     context: context,
@@ -1631,10 +1788,10 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
                 },
               ),
               const SizedBox(height: 8),
-              _PickRow(
+              AppPickRow(
                 icon: AppIcons.calendario,
                 label: 'Até',
-                value: _longDate(end),
+                value: fieldLongDate(end),
                 onTap: () async {
                   final picked = await showDatePicker(
                     context: context,
@@ -1672,8 +1829,8 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
     if (selected == null || !mounted) return;
     try {
       final result = await controller.generateFieldOutings(
-        from: _dateKey(selected.start),
-        through: _dateKey(selected.end),
+        from: fieldDateKey(selected.start),
+        through: fieldDateKey(selected.end),
         month: _monthKey,
       );
       if (mounted) {
@@ -1689,7 +1846,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
   Future<void> _repeatWeek(MobileAppController controller) async {
     try {
       final result = await controller.repeatPreviousFieldWeek(
-        _dateKey(_selectedDay),
+        fieldDateKey(_selectedDay),
       );
       if (mounted) {
         _showMessage(
@@ -1700,206 +1857,6 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
       if (mounted) _showMessage(_friendlyError(error), isError: true);
     }
   }
-
-  Future<void> _exportSchedule() async {
-    final today = _now();
-    var daysUntilSunday = DateTime.sunday - today.weekday;
-    if (daysUntilSunday <= 0) daysUntilSunday += 7;
-    final defaultStart = DateTime(
-      today.year,
-      today.month,
-      today.day + daysUntilSunday,
-    );
-    final range = await _pickPeriod(
-      title: 'Escolha o período da programação',
-      confirmLabel: 'Carregar dias',
-      initial: DateTimeRange(
-        start: defaultStart,
-        end: DateTime(
-          defaultStart.year,
-          defaultStart.month,
-          defaultStart.day + 6,
-        ),
-      ),
-    );
-    if (range == null || !mounted) return;
-
-    setState(() => _isExportingSchedule = true);
-    try {
-      final from = _dateKey(range.start);
-      final through = _dateKey(range.end);
-      final controller = ref.read(mobileAppControllerProvider.notifier);
-      final days = await controller.fieldScheduleExportDays(
-        from: from,
-        through: through,
-      );
-      if (!mounted) return;
-      if (days.isEmpty) {
-        _showMessage('Nenhuma saída de campo nesse período.');
-        return;
-      }
-
-      setState(() => _isExportingSchedule = false);
-      final selection = await _selectScheduleDays(
-        from: range.start,
-        through: range.end,
-        days: days,
-      );
-      if (selection == null || !mounted) return;
-
-      setState(() => _isExportingSchedule = true);
-      final bytes = await controller.exportFieldSchedule(
-        from: selection.from,
-        through: selection.through,
-        days: selection.days,
-        title: selection.title,
-        format: selection.format,
-      );
-      if (!mounted) return;
-
-      final isPdf = selection.format == 'pdf';
-      await FieldScheduleShareService.shareFile(
-        bytes: bytes,
-        fileName:
-            'programacao-campo-${selection.from}-a-${selection.through}.${isPdf ? 'pdf' : 'png'}',
-        mimeType: isPdf ? 'application/pdf' : 'image/png',
-        title:
-            'Programação de campo · ${_longDate(range.start)} a ${_longDate(range.end)}',
-      );
-    } on PlatformException catch (error) {
-      if (mounted) {
-        _showMessage(
-          error.message == null
-              ? 'O iPhone não conseguiu abrir o compartilhamento do arquivo.'
-              : 'O iPhone não conseguiu compartilhar: ${error.message}',
-          isError: true,
-        );
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        final message = error is StateError
-            ? error.message.toString()
-            : error is MissingPluginException
-            ? 'O compartilhamento não está disponível nesta instalação. Atualize o aplicativo.'
-            : MobileApi.messageForError(error);
-        _showMessage(message, isError: true);
-      }
-    } finally {
-      if (mounted) setState(() => _isExportingSchedule = false);
-    }
-  }
-
-  Future<_ScheduleExportSelection?> _selectScheduleDays({
-    required DateTime from,
-    required DateTime through,
-    required List<FieldScheduleExportDay> days,
-  }) async {
-    final selectedDays = days.map((day) => day.dateKey).toSet();
-    final titleController = TextEditingController();
-    final selection = await showAppSheet<_ScheduleExportSelection>(
-      context,
-      title: 'Exportar programação',
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          _ScheduleExportSelection build(String format) =>
-              _ScheduleExportSelection(
-                from: _dateKey(from),
-                through: _dateKey(through),
-                days: _orderedSelectedDays(days, selectedDays),
-                title: titleController.text.trim(),
-                format: format,
-              );
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                child: Text(
-                  '${_longDate(from)} a ${_longDate(through)}',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    color: AppColors.inkMid,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  children: [
-                    AppButton.quiet(
-                      label: 'Marcar todos',
-                      onPressed: () => setSheetState(
-                        () => selectedDays.addAll(days.map((d) => d.dateKey)),
-                      ),
-                    ),
-                    AppButton.quiet(
-                      label: 'Desmarcar',
-                      onPressed: () => setSheetState(selectedDays.clear),
-                    ),
-                  ],
-                ),
-              ),
-              for (final day in days)
-                _DayCheckRow(
-                  title: _dayTitle(day.date),
-                  subtitle:
-                      '${day.outingsCount} saída(s)${day.times.isEmpty ? '' : ' · ${day.times.join(', ')}'}',
-                  checked: selectedDays.contains(day.dateKey),
-                  onTap: () => setSheetState(() {
-                    if (!selectedDays.remove(day.dateKey)) {
-                      selectedDays.add(day.dateKey);
-                    }
-                  }),
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: TextField(
-                  controller: titleController,
-                  maxLength: 120,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    labelText: 'Título da programação',
-                    hintText: 'Arranjo para o serviço de campo',
-                    counterText: '',
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: AppButton.secondary(
-                  label: 'Imagem para mensagem',
-                  expand: true,
-                  onPressed: selectedDays.isEmpty
-                      ? null
-                      : () => Navigator.of(sheetContext).pop(build('image')),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: AppButton.primary(
-                  label: 'Compartilhar PDF',
-                  expand: true,
-                  onPressed: selectedDays.isEmpty
-                      ? null
-                      : () => Navigator.of(sheetContext).pop(build('pdf')),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    titleController.dispose();
-    return selection;
-  }
-
-  List<String> _orderedSelectedDays(
-    List<FieldScheduleExportDay> days,
-    Set<String> selectedDays,
-  ) => days
-      .where((day) => selectedDays.contains(day.dateKey))
-      .map((day) => day.dateKey)
-      .toList(growable: false);
 
   // ------------------------------------------------------------------- Ações
 
@@ -1973,6 +1930,7 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
 
   void _changeMonth(int difference) {
     setState(() {
+      _showPastDays = false;
       _month = DateTime(_month.year, _month.month + difference);
       if (_selectedDay.year != _month.year ||
           _selectedDay.month != _month.month) {
@@ -2029,21 +1987,8 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
       first.month == second.month &&
       first.day == second.day;
 
-  static String _dateKey(DateTime date) =>
-      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-
   static String _shortDate(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
-
-  static String _longDate(DateTime date) =>
-      '${date.day} de ${_monthNames[date.month - 1]} de ${date.year}';
-
-  /// "Sábado, 26 de dezembro".
-  static String _dayTitle(DateTime date) =>
-      '${_capital(_weekdayNames[date.weekday % 7])}, ${date.day} de ${_monthNames[date.month - 1]}';
-
-  static String _capital(String text) =>
-      text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 
   static TimeOfDay _parseTime(String value) {
     final parts = value.split(':');
@@ -2057,29 +2002,6 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
   static String _timeString(TimeOfDay time) =>
       '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 
-  static const _monthNames = [
-    'janeiro',
-    'fevereiro',
-    'março',
-    'abril',
-    'maio',
-    'junho',
-    'julho',
-    'agosto',
-    'setembro',
-    'outubro',
-    'novembro',
-    'dezembro',
-  ];
-  static const _weekdayNames = [
-    'domingo',
-    'segunda-feira',
-    'terça-feira',
-    'quarta-feira',
-    'quinta-feira',
-    'sexta-feira',
-    'sábado',
-  ];
   static const _weekdays = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
   static const _weekdayShort = [
     'Dom',
@@ -2220,86 +2142,6 @@ class _GroupChip extends StatelessWidget {
   }
 }
 
-/// Linha de escolha com rótulo e valor; toque abre o seletor.
-class _PickRow extends StatelessWidget {
-  const _PickRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.onTap,
-    this.onClear,
-  });
-
-  final String icon;
-  final String label;
-  final String value;
-  final VoidCallback onTap;
-  final VoidCallback? onClear;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.white,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: const BorderSide(color: AppColors.borderStrong),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-          child: Row(
-            children: [
-              AppIcon(icon, size: 20, color: AppColors.primary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.inkWeak,
-                      ),
-                    ),
-                    Text(
-                      value,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (onClear != null)
-                IconButton(
-                  tooltip: 'Remover',
-                  onPressed: onClear,
-                  icon: const AppIcon(AppIcons.fechar, size: 18),
-                )
-              else
-                const Padding(
-                  padding: EdgeInsets.only(right: 8),
-                  child: AppIcon(
-                    AppIcons.chevronDireita,
-                    size: 18,
-                    color: AppColors.arrow,
-                    strokeWidth: 2,
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 /// Pílula de escolha (dia da semana, grupo).
 class _TogglePill extends StatelessWidget {
   const _TogglePill({
@@ -2365,93 +2207,4 @@ class _TogglePill extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Dia da exportação com caixa de marcar.
-class _DayCheckRow extends StatelessWidget {
-  const _DayCheckRow({
-    required this.title,
-    required this.subtitle,
-    required this.checked,
-    required this.onTap,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool checked;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: checked ? AppColors.primary : Colors.white,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(
-                  color: checked ? AppColors.primary : AppColors.borderStrong,
-                  width: 1.5,
-                ),
-              ),
-              child: checked
-                  ? const AppIcon(
-                      AppIcons.check,
-                      size: 16,
-                      color: Colors.white,
-                      strokeWidth: 2.6,
-                    )
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.ink,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      color: AppColors.inkMid,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _ScheduleExportSelection {
-  const _ScheduleExportSelection({
-    required this.from,
-    required this.through,
-    required this.days,
-    required this.title,
-    required this.format,
-  });
-
-  final String from;
-  final String through;
-  final List<String> days;
-  final String title;
-  final String format;
 }

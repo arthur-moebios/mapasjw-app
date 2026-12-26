@@ -1,5 +1,8 @@
 // Capturas das telas de saídas de campo (dados fictícios).
 // fl.sh test tool/capturas/campo_saidas_test.dart --dart-define=CAPTURAS=<pasta>
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:cartas/location/current_position.dart';
 import 'package:cartas/location/location_access.dart';
 import 'package:cartas/location/my_location.dart';
@@ -8,6 +11,7 @@ import 'package:cartas/models/field_public_view.dart';
 import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/screens/field_outings_screen.dart';
 import 'package:cartas/screens/field_public_view_screen.dart';
+import 'package:cartas/screens/field_schedule_export_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -118,11 +122,66 @@ FieldCalendarData _calendario({
   'permissions': {'can_manage': manage, 'can_manage_locations': manage},
 });
 
+/// Folha de mentira da programação (faixa verde e linhas), igual para todas
+/// as chamadas, para a prévia da exportação aparecer na captura.
+Uint8List? _folha;
+
+Future<Uint8List> _desenharFolha() async {
+  final gravador = ui.PictureRecorder();
+  final tela = Canvas(gravador);
+  final tinta = Paint();
+  tela.drawRect(
+    const Rect.fromLTWH(0, 0, 600, 420),
+    tinta..color = const Color(0xFFFFFFFF),
+  );
+  tela.drawRect(
+    const Rect.fromLTWH(0, 0, 600, 70),
+    tinta..color = const Color(0xFF0F5C4A),
+  );
+  for (var i = 0; i < 4; i++) {
+    final y = 90.0 + i * 80;
+    tela.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(24, y, 552, 64),
+        const Radius.circular(10),
+      ),
+      tinta..color = const Color(0xFFDFE7E4),
+    );
+    tela.drawRect(
+      Rect.fromLTWH(40, y + 14, 180, 12),
+      tinta..color = const Color(0xFF0F5C4A),
+    );
+    tela.drawRect(
+      Rect.fromLTWH(40, y + 36, 320, 10),
+      tinta..color = const Color(0xFF8FA39C),
+    );
+  }
+  final imagem = await gravador.endRecording().toImage(600, 420);
+  final dados = await imagem.toByteData(format: ui.ImageByteFormat.png);
+  return dados!.buffer.asUint8List();
+}
+
 class _Fake extends MobileAppController {
-  _Fake(this.initial, {this.publico});
+  _Fake(this.initial, {this.publico, this.diasExport = const []});
 
   final MobileAppState initial;
   final Map<String, dynamic>? publico;
+  final List<FieldScheduleExportDay> diasExport;
+
+  @override
+  Future<List<FieldScheduleExportDay>> fieldScheduleExportDays({
+    required String from,
+    required String through,
+  }) async => diasExport;
+
+  @override
+  Future<Uint8List> exportFieldSchedule({
+    required String from,
+    required String through,
+    required List<String> days,
+    required String title,
+    required String format,
+  }) async => _folha!;
 
   @override
   Future<MobileAppState> build() async => initial;
@@ -232,6 +291,129 @@ void main() {
         await t.tap(find.text('Nova saída'));
         await t.pump(const Duration(milliseconds: 400));
       },
+    );
+  });
+  testWidgets('lista', (tester) async {
+    Widget lista({bool manage = true}) => _app(
+      FieldOutingsScreen(now: () => _hoje, initialView: OutingsView.list),
+      _Fake(_estado(manage: manage)),
+    );
+    const alto = Size(390, 1500);
+    await capturar(tester, 'lista-390', lista(), size: alto);
+    await capturar(
+      tester,
+      'lista-anteriores-390',
+      lista(),
+      size: alto,
+      antes: (t) async {
+        await t.tap(find.text('Ver dias anteriores (1)'));
+        await t.pump(const Duration(milliseconds: 100));
+      },
+    );
+    await capturar(tester, 'lista-320', lista(), size: const Size(320, 1500));
+    await capturar(
+      tester,
+      'lista-escala13',
+      lista(),
+      size: alto,
+      textScale: 1.3,
+    );
+    await capturar(
+      tester,
+      'lista-sem-saidas-390',
+      _app(
+        FieldOutingsScreen(now: () => _hoje, initialView: OutingsView.list),
+        _Fake(
+          MobileAppState(
+            selectedCongregationId: 1,
+            canViewFieldOutings: true,
+            fieldCalendar: FieldCalendarData.fromJson({
+              'month': '2026-12',
+              'outings': [],
+              'patterns': [],
+              'locations': [],
+              'groups': [],
+              'leaders': [],
+              'permissions': {'can_manage': true, 'can_manage_locations': true},
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+  testWidgets('exportar programacao', (tester) async {
+    _folha ??= await tester.runAsync(_desenharFolha);
+    _Fake novo() => _Fake(
+      _estado(),
+      diasExport: [
+        FieldScheduleExportDay(
+          date: DateTime(2026, 12, 27),
+          outingsCount: 2,
+          times: const ['09:00', '16:00'],
+        ),
+        FieldScheduleExportDay(
+          date: DateTime(2026, 12, 29),
+          outingsCount: 1,
+          times: const ['09:00'],
+        ),
+        FieldScheduleExportDay(
+          date: DateTime(2027, 1, 2),
+          outingsCount: 1,
+          times: const ['08:30'],
+        ),
+      ],
+    );
+    Widget exportar() =>
+        _app(FieldScheduleExportScreen(now: () => _hoje), novo());
+    Future<void> preparar(WidgetTester t) async {
+      await t.pump(const Duration(milliseconds: 200));
+      await t.runAsync(() async {
+        await precacheImage(
+          MemoryImage(_folha!),
+          t.element(find.byType(FieldScheduleExportScreen)),
+        );
+      });
+      await t.pump(const Duration(milliseconds: 200));
+    }
+
+    const alto = Size(390, 1500);
+    await capturar(
+      tester,
+      'exportar-390',
+      exportar(),
+      size: alto,
+      antes: preparar,
+    );
+    await capturar(
+      tester,
+      'exportar-320',
+      exportar(),
+      size: const Size(320, 1500),
+      antes: preparar,
+    );
+    await capturar(
+      tester,
+      'exportar-escala13',
+      exportar(),
+      size: const Size(390, 1900),
+      textScale: 1.3,
+      antes: preparar,
+    );
+    await capturar(
+      tester,
+      'exportar-sem-dia-390',
+      exportar(),
+      size: alto,
+      antes: (t) async {
+        await preparar(t);
+        await t.tap(find.text('Desmarcar'));
+        await t.pump(const Duration(milliseconds: 100));
+      },
+    );
+    await capturar(
+      tester,
+      'exportar-vazio-390',
+      _app(FieldScheduleExportScreen(now: () => _hoje), _Fake(_estado())),
     );
   });
   testWidgets('padroes e designacoes', (tester) async {

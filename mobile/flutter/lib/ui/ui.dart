@@ -12,6 +12,7 @@ export 'app_filters.dart';
 export 'app_icon.dart';
 export 'app_list.dart';
 export 'app_page.dart';
+export 'app_pick_row.dart';
 export 'app_sheet.dart';
 export 'app_states.dart';
 export 'app_system_bars.dart';

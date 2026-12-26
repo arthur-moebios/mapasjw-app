@@ -8,7 +8,10 @@ import 'host.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('entrar', (tester) async {
-    await const FlutterSecureStorage().write(key: 'mapasjw_access_token', value: 'token-ficticio');
+    await const FlutterSecureStorage().write(
+      key: 'mapasjw_access_token',
+      value: 'token-ficticio',
+    );
     await Host.conferir('conta conectada', true);
     await Host.terminar();
   });

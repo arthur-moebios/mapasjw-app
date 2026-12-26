@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cartas/data/mobile_api.dart';
 import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/screens/field_outings_screen.dart';
+import 'package:cartas/screens/field_schedule_export_screen.dart';
 import 'package:cartas/screens/native_sections_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
 
@@ -464,16 +465,18 @@ void main() {
     await tester.tap(find.text('Exportar programação'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Escolha o período da programação'), findsOneWidget);
-    expect(find.text('Carregar dias'), findsOneWidget);
-    await tester.tap(find.text('Carregar dias'));
-    await tester.pumpAndSettle();
-
+    // A exportação abre numa tela própria, já com o período padrão carregado.
+    expect(find.byType(FieldScheduleExportScreen), findsOneWidget);
     expect(find.text('Marcar todos'), findsOneWidget);
-    expect(find.textContaining('1 saída(s) · 09:00'), findsOneWidget);
+    expect(find.textContaining('1 saída · 09:00'), findsOneWidget);
     expect(find.text('Compartilhar PDF'), findsOneWidget);
-    await tester.tap(find.textContaining('1 saída(s) · 14:00'));
-    await tester.pump();
+    await tester.tap(find.textContaining('1 saída · 14:00'));
+    await tester.pumpAndSettle();
+    // A prévia já foi refeita só com o dia que sobrou.
+    expect(fakeController.exportRequest?['format'], 'image');
+    expect(fakeController.exportRequest?['days'], [
+      _dateKeyForTest(exportDate),
+    ]);
     await tester.tap(find.text('Compartilhar PDF'));
     await tester.pumpAndSettle();
 
