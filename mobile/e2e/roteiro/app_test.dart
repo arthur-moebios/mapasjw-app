@@ -314,8 +314,10 @@ Future<void> main() async {
           vista > 0,
           '$vista pontos',
         );
-        // Ainda no primeiro lado (420 m), a tela tem de mostrar o que o GPS
-        // andou. Número fixo não serve: no iPhone simulado ele anda devagar.
+        // Ainda no primeiro lado (420 m), a tela tem de acompanhar o que o GPS
+        // andou. Número fixo não serve: no iPhone simulado ele anda devagar. A
+        // folga é o intervalo entre pontos: 5 s no Android, a 5 m/s, mais a
+        // entrega (a pé são menos de 10 m).
         final naTela = estado().routeMeters;
         final gps = await Host.pedir('onde');
         final andou = distanceBetween(
@@ -326,8 +328,8 @@ Future<void> main() async {
           ),
         );
         await Host.conferir(
-          'a distância na tela é a que o GPS andou',
-          andou > 30 && (naTela - andou).abs() < 25,
+          'a distância na tela acompanha a que o GPS andou',
+          andou > 30 && naTela > andou * .5 && (naTela - andou).abs() < 45,
           '${naTela.round()} m na tela, ${andou.round()} m no GPS',
         );
 
