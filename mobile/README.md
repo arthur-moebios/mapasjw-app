@@ -110,7 +110,9 @@ aparelho: move o GPS, manda o app para segundo plano, corta a internet e tira fo
 - Ler: baixe os artefatos `e2e-ios` e `e2e-android` (`resultado.json`, fotos e log). Um passo reprovado reprova a execução.
 - Versão de lançamento: `mobile/ci/app-lancamento.yml` (`gh workflow run app-lancamento.yml` no espelho). Rode antes de publicar: o serviço em
   segundo plano e os plugins ligados podem se comportar diferente da versão de depuração.
-- QR: `mobile/e2e/cena.sh` põe `qr-cartao.png` (endereço fictício) na frente da câmera do emulador; o leitor do Google precisa lê-lo.
+- QR: na versão de lançamento, `mobile/e2e/cena.sh` põe `qr-cartao.png` (endereço fictício) na frente da câmera de um emulador com Play Store, e o
+  leitor do Google precisa lê-lo. Sem as regras de `android/app/proguard-rules.pro` ele só falha nessa versão. Se a Play Store atualizar o Play Services
+  no meio, o Android encerra o app: repita a execução.
 - Tela sem aparelho: `flutter test tool/capturas/<area>_test.dart --dart-define=CAPTURAS=/pasta` desenha as telas em PNG.
 
 ## Carrinho: Meu dia, "Só mulheres" e Campo somente leitura

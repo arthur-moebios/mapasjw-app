@@ -75,13 +75,13 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          # Com Play Store: é por ela que o Google baixa o leitor de QR.
-          target: google_apis_playstore
+          # Sem Play Store: num aparelho novo ela atualiza o Play Services e o Android encerra o app no meio da prova.
+          # Aqui o leitor de QR não existe e o app oferece a câmera; quem lê de verdade é a app-lancamento.yml.
+          target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
-          pre-emulator-launch-script: bash mobile/e2e/cena.sh
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash mobile/e2e/android.sh "$RUNNER_TEMP/saida"
       - uses: actions/upload-artifact@v4
         if: always()

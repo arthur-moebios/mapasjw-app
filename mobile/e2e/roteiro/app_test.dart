@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:cartas/location/distance.dart';
 import 'package:cartas/location/my_location.dart';
 import 'package:cartas/main.dart' as app;
-import 'package:cartas/screens/by_id_screens.dart';
 import 'package:cartas/shell/app_shell.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
 import 'package:flutter/material.dart';
@@ -430,37 +429,21 @@ Future<void> main() async {
         await Host.foto('19-mapa-das-cartas');
       });
 
-      // O iPhone simulado não tem câmera; no emulador, `cena.sh` põe um QR na frente dela.
+      // Este emulador não tem o leitor de QR do Google: o app precisa oferecer a câmera.
       if (Platform.isAndroid) {
         await etapa('qr', () async {
           await tocar(_chave('aba-conta'), 'aba Conta');
-          await Host.pedir('vigiar-leitor');
           await tocar(_chave('conta-qr'), 'Ler QR do cartão');
-          var leitor = <String, dynamic>{};
-          while (leitor['fim'] != true) {
-            await passar(tester, const Duration(seconds: 1));
-            leitor = await Host.pedir('leitor');
-          }
-          await Host.foto('20-qr-depois');
           await Host.conferir(
-            'o leitor de QR abre dentro do app',
-            leitor['abriu'] == true,
-            '${leitor['tela']}',
+            'sem o leitor de QR, oferece a câmera',
+            await esperar(
+              tester,
+              find.text('Abrir câmera'),
+              limite: const Duration(seconds: 75),
+            ),
           );
-          await Host.conferir(
-            'o QR lido abre o cartão de rua',
-            leitor['leu'] == true &&
-                await esperar(
-                  tester,
-                  find.byType(StreetCardByIdScreen),
-                  limite: const Duration(seconds: 10),
-                ),
-          );
-          final semLeitor = find.text('Agora não');
-          if (semLeitor.evaluate().isNotEmpty) {
-            await tocar(semLeitor, 'fechar aviso da câmera');
-          }
-          await voltar();
+          await Host.foto('20-qr');
+          await tocar(find.text('Agora não'), 'fechar aviso da câmera');
         });
       }
 
