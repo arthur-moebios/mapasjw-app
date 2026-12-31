@@ -321,10 +321,9 @@ void main() {
     }
   });
 
-  testWidgets('Pessoas: Convidar aparece só para quem gere convites', (
-    tester,
-  ) async {
-    for (final allowed in [true, false]) {
+  for (final allowed in [true, false]) {
+    final what = allowed ? 'aparece para quem gere' : 'some para quem não gere';
+    testWidgets('Pessoas: Convidar $what convites', (tester) async {
       final state = MobileAppState(
         canViewPeople: true,
         canManageInvitations: allowed,
@@ -334,14 +333,14 @@ void main() {
         selectedCongregationId: 17,
       );
       await tester.pumpWidget(_app(_Fake(state), const PeopleScreen()));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
       expect(find.text('Ana Lima'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('acao-convidar')),
         allowed ? findsOneWidget : findsNothing,
       );
-    }
-  });
+    });
+  }
 
   testWidgets('programacoes shows sections, parts and people', (tester) async {
     tester.view.physicalSize = const Size(430, 2400);
