@@ -115,6 +115,21 @@ Future<void> main() async {
         );
         await passar(tester, const Duration(seconds: 4));
         await Host.foto('01-inicio');
+        // Registrar trajeto em destaque, logo abaixo de Hoje.
+        final trajeto = _chave('atalho-trajeto');
+        for (var i = 0; i < 8 && trajeto.hitTestable().evaluate().isEmpty; i++) {
+          await tester.drag(
+            find.byType(Scrollable).hitTestable().first,
+            const Offset(0, -180),
+          );
+          await passar(tester, const Duration(milliseconds: 400));
+        }
+        await Host.conferir(
+          'trajeto em destaque no Início',
+          trajeto.hitTestable().evaluate().isNotEmpty &&
+              find.textContaining('Sua saída das 09:00').evaluate().isNotEmpty,
+        );
+        await Host.foto('01b-inicio-trajeto');
         await tocar(_chave('aba-modulos'), 'aba Módulos');
         await Host.foto('02-modulos');
         await tocar(_chave('aba-centro'), 'botão Novo');

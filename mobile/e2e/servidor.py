@@ -348,10 +348,11 @@ def inicio():
     p = pendencias()
     return {
         "greeting": "Bom dia", "first_name": "Ana", "date_label": f"Hoje, {dia_curto()}", "manager": True, "pending": {"total": p["total"], "items": p["items"]},
-        "today": [{"time": "09:00", "title": "Saída de campo · Praça Central", "detail": "Dirigente: Bruno Reis", "type": "Campo", "past": False, "empty": False, **{k: v for k, v in secao("", "cartas.cec.saidas.index").items() if k != "label"}},
+        "today": [{"time": "09:00", "title": "Sua saída · Praça Central", "detail": "Dirigente: Ana Lima", "type": "Campo", "past": False, "empty": False, "mine": True, **{k: v for k, v in secao("", "cartas.cec.saidas.index").items() if k != "label"}},
                   {"time": "19:30", "title": "Reunião do meio de semana", "detail": "12 partes · 18 designações", "type": "Reuniões", "past": False, "empty": False, **{k: v for k, v in secao("", "cartas.prog.index").items() if k != "label"}}],
         "cards": [{"key": "casa", "module": "Casa em casa", "number": "3", "caption": "cartões em aberto", **{k: v for k, v in secao("", "cartas.cec.aberto").items() if k != "label"}},
                   {"key": "carrinho", "module": "Carrinho", "number": "8/12", "caption": "turnos com alguém, nos próximos 7 dias", **{k: v for k, v in secao("", "cartas.tpl.index").items() if k != "label"}}],
+        "my_outing": {"id": 1, "time": "09:00", "place": "Praça Central", **{k: v for k, v in secao("", "cartas.cec.saidas.index").items() if k != "label"}},
         "my_groups": [{"id": 1, "name": "Grupo 1"}], "my_day": {"linked": True, "has_shift_today": False, "next_shift": {"date": hoje(1), "start": "08:30", "end": "10:30", "spot": "Praça Central"}},
     }
 
