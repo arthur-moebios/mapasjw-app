@@ -1,10 +1,12 @@
 /// Trecho de rua entre dois pontos (A → B), em geometria pura.
 ///
-/// Porte em Dart de `public/assets/cec/trecho-2.js` e de
+/// Porte em Dart de `public/assets/cec/trecho-3.js` e de
 /// `App\Services\CasaEmCasa\TrechoDeRua` (o servidor refaz a conta e é quem
-/// manda): a rua é uma cadeia de linhas, a posição de um ponto é a distância em
-/// metros ao longo da cadeia, o toque "gruda" no ponto mais próximo (até 80 m)
-/// e o trecho é a parte da cadeia entre as duas posições.
+/// manda): o toque "gruda" no ponto mais próximo da rua (até 80 m) e o trecho
+/// é o caminho mais curto PELA RUA entre os dois pontos. As linhas da rua
+/// podem estar fora de ordem, invertidas ou com ramificação: as pontas que
+/// encostam em outra linha (até 12 m) se juntam, e o que sobrar solto se une
+/// pela menor lacuna (lacuna não conta como rua percorrida).
 library;
 
 import 'dart:math' as math;
@@ -13,6 +15,9 @@ import 'package:latlong2/latlong.dart';
 
 /// Distância máxima (m) entre o toque e a rua.
 const double segmentMaxSnapMeters = 80;
+
+/// Até esta distância (m) a ponta de uma linha conta como encostada em outra.
+const double segmentJointMeters = 12;
 
 /// Trecho mínimo (m).
 const double segmentMinMeters = 5;
@@ -35,10 +40,20 @@ double _dist(LatLng a, LatLng b) {
 
 /// Ponto mais próximo da rua.
 class SnapResult {
-  const SnapResult({required this.m, required this.dist, required this.point});
+  const SnapResult({
+    required this.m,
+    required this.dist,
+    required this.point,
+    this.line = 0,
+    this.s = 0,
+  });
 
-  /// Posição (m) ao longo da cadeia.
+  /// Posição (m) ao longo da cadeia (as linhas em sequência).
   final double m;
+
+  /// Índice da linha em que o ponto caiu e metros dentro dela.
+  final int line;
+  final double s;
 
   /// Distância (m) do toque até a rua.
   final double dist;
@@ -48,7 +63,9 @@ class SnapResult {
 SnapResult? snapToStreet(List<StreetLine> lines, double lat, double lng) {
   SnapResult? best;
   var base = 0.0;
-  for (final line in lines) {
+  for (var n = 0; n < lines.length; n++) {
+    final line = lines[n];
+    final inicio = base;
     for (var i = 1; i < line.length; i++) {
       final a = line[i - 1];
       final b = line[i];
@@ -70,6 +87,8 @@ SnapResult? snapToStreet(List<StreetLine> lines, double lat, double lng) {
       if (best == null || d < best.dist) {
         best = SnapResult(
           m: base + t * math.sqrt(len2),
+          line: n,
+          s: base + t * math.sqrt(len2) - inicio,
           dist: d,
           point: LatLng(
             a.latitude + t * (b.latitude - a.latitude),
@@ -135,6 +154,179 @@ List<StreetLine> cutStreet(List<StreetLine> lines, double m1, double m2) {
   return out;
 }
 
+class _Node {
+  const _Node(this.line, this.m, this.point);
+
+  final int line;
+  final double m;
+  final LatLng point;
+}
+
+/// Caminho de A até B pela rua.
+class SegmentPath {
+  const SegmentPath({
+    required this.lines,
+    required this.meters,
+    required this.intervals,
+  });
+
+  /// Linhas de A para B (uma nova a cada lacuna atravessada).
+  final List<StreetLine> lines;
+
+  /// Rua percorrida (m), sem contar lacunas.
+  final double meters;
+
+  /// Faixas da rua cobertas, em metros ao longo da cadeia (já unidas).
+  final List<(double, double)> intervals;
+}
+
+/// Caminho mais curto pela rua entre dois pontos já grudados
+/// ([snapToStreet]). Mesmo algoritmo de `TrechoDeRua::caminho`.
+SegmentPath segmentPath(List<StreetLine> input, SnapResult a, SnapResult b) {
+  final lines = input.toList(growable: false);
+  final nodes = <_Node>[];
+  final base = <double>[];
+  final ends = <int>[];
+  var acc = 0.0;
+  for (var n = 0; n < lines.length; n++) {
+    final l = lines[n];
+    base.add(acc);
+    var m = 0.0;
+    for (var i = 0; i < l.length; i++) {
+      if (i > 0) m += _dist(l[i - 1], l[i]);
+      if (i == 0 || i == l.length - 1) ends.add(nodes.length);
+      nodes.add(_Node(n, m, l[i]));
+    }
+    acc += m;
+  }
+  final gaps = <(int, int, double)>[];
+  for (final e in ends) {
+    final p = nodes[e].point;
+    for (var n = 0; n < lines.length; n++) {
+      if (n == nodes[e].line) continue;
+      final g = snapToStreet([lines[n]], p.latitude, p.longitude);
+      if (g != null && g.dist <= segmentJointMeters) {
+        gaps.add((e, nodes.length, g.dist));
+        nodes.add(_Node(n, g.s, g.point));
+      }
+    }
+  }
+  final ia = nodes.length;
+  nodes.add(_Node(a.line, a.s, a.point));
+  final ib = nodes.length;
+  nodes.add(_Node(b.line, b.s, b.point));
+
+  final neighbors = [
+    for (var i = 0; i < nodes.length; i++) <(int, double, bool)>[],
+  ];
+  final group = [for (var i = 0; i < nodes.length; i++) i];
+  int root(int x) {
+    while (group[x] != x) {
+      group[x] = group[group[x]];
+      x = group[x];
+    }
+    return x;
+  }
+
+  void link(int x, int y, double cost, bool street) {
+    neighbors[x].add((y, cost, street));
+    neighbors[y].add((x, cost, street));
+    group[root(x)] = root(y);
+  }
+
+  final byLine = <int, List<int>>{};
+  for (var i = 0; i < nodes.length; i++) {
+    byLine.putIfAbsent(nodes[i].line, () => <int>[]).add(i);
+  }
+  for (final ids in byLine.values) {
+    ids.sort((x, y) => nodes[x].m.compareTo(nodes[y].m));
+    for (var i = 1; i < ids.length; i++) {
+      link(ids[i - 1], ids[i], nodes[ids[i]].m - nodes[ids[i - 1]].m, true);
+    }
+  }
+  for (final (x, y, d) in gaps) {
+    link(x, y, d, false);
+  }
+  // Pedaços ainda soltos: une pela menor lacuna.
+  while (true) {
+    (int, int, double)? best;
+    for (final e in ends) {
+      final re = root(e);
+      for (var i = 0; i < nodes.length; i++) {
+        if (re == root(i)) continue;
+        final d = _dist(nodes[e].point, nodes[i].point);
+        if (best == null || d < best.$3) best = (e, i, d);
+      }
+    }
+    if (best == null) break;
+    link(best.$1, best.$2, best.$3, false);
+  }
+
+  // Dijkstra de A até B.
+  final dist = List<double>.filled(nodes.length, double.infinity);
+  final from = <int, (int, bool)>{};
+  final done = <int>{};
+  dist[ia] = 0;
+  while (true) {
+    int? u;
+    for (var i = 0; i < dist.length; i++) {
+      if (!done.contains(i) &&
+          dist[i] < double.infinity &&
+          (u == null || dist[i] < dist[u])) {
+        u = i;
+      }
+    }
+    if (u == null || u == ib) break;
+    done.add(u);
+    for (final (v, c, street) in neighbors[u]) {
+      if (dist[u] + c < dist[v]) {
+        dist[v] = dist[u] + c;
+        from[v] = (u, street);
+      }
+    }
+  }
+
+  final steps = <(int, int, bool)>[];
+  var v = ib;
+  while (v != ia) {
+    final f = from[v];
+    if (f == null) break;
+    steps.insert(0, (f.$1, v, f.$2));
+    v = f.$1;
+  }
+  var meters = 0.0;
+  final parts = <StreetLine>[];
+  final raw = <(double, double)>[];
+  for (final (x, y, street) in steps) {
+    if (!street) continue;
+    final m = (nodes[y].m - nodes[x].m).abs();
+    if (m <= 0) continue;
+    meters += m;
+    if (parts.isEmpty || _dist(parts.last.last, nodes[x].point) > 0.5) {
+      parts.add(<LatLng>[nodes[x].point]);
+    }
+    parts.last.add(nodes[y].point);
+    final off = base[nodes[x].line];
+    raw.add((
+      off + math.min(nodes[x].m, nodes[y].m),
+      off + math.max(nodes[x].m, nodes[y].m),
+    ));
+  }
+  raw.sort((x, y) => x.$1.compareTo(y.$1));
+  final joined = <(double, double)>[];
+  for (final i in raw) {
+    if (joined.isNotEmpty && i.$1 - joined.last.$2 < 0.5) {
+      joined[joined.length - 1] = (
+        joined.last.$1,
+        math.max(joined.last.$2, i.$2),
+      );
+    } else {
+      joined.add(i);
+    }
+  }
+  return SegmentPath(lines: parts, meters: meters, intervals: joined);
+}
+
 /// Falha com mensagem pronta para a pessoa.
 class SegmentException implements Exception {
   const SegmentException(this.message);
@@ -153,6 +345,7 @@ class SegmentCalc {
     required this.lines,
     required this.a,
     required this.b,
+    this.intervals = const <(double, double)>[],
   });
 
   final int startM;
@@ -162,6 +355,35 @@ class SegmentCalc {
   final List<StreetLine> lines;
   final LatLng a;
   final LatLng b;
+
+  /// Faixas da rua cobertas (m ao longo da cadeia), para a cobertura.
+  final List<(double, double)> intervals;
+}
+
+/// Trecho entre dois pontos já grudados, sem validar distância nem tamanho
+/// (quem valida é [calculateSegment]); serve para a prévia ao vivo.
+SegmentCalc segmentFromSnaps(
+  List<StreetLine> lines,
+  SnapResult ga,
+  SnapResult gb,
+) {
+  final path = segmentPath(lines, ga, gb);
+  final ini = path.intervals.isEmpty
+      ? math.min(ga.m, gb.m)
+      : path.intervals.first.$1;
+  final fim = path.intervals.isEmpty
+      ? math.max(ga.m, gb.m)
+      : path.intervals.map((i) => i.$2).reduce(math.max);
+  return SegmentCalc(
+    startM: ini.round(),
+    endM: fim.round(),
+    meters: path.meters.round(),
+    totalM: streetLength(lines).round(),
+    lines: path.lines,
+    a: ga.point,
+    b: gb.point,
+    intervals: path.intervals,
+  );
 }
 
 /// Mesma conta do servidor a partir dos dois toques.
@@ -181,22 +403,13 @@ SegmentCalc calculateSegment(List<StreetLine> lines, LatLng a, LatLng b) {
       'Um dos pontos está longe da rua. Toque sobre a rua.',
     );
   }
-  final ini = math.min(ga.m, gb.m);
-  final fim = math.max(ga.m, gb.m);
-  if (fim - ini < segmentMinMeters) {
+  final path = segmentPath(lines, ga, gb);
+  if (path.meters < segmentMinMeters) {
     throw const SegmentException(
       'O trecho ficou curto demais: escolha pontos mais distantes.',
     );
   }
-  return SegmentCalc(
-    startM: ini.round(),
-    endM: fim.round(),
-    meters: (fim - ini).round(),
-    totalM: streetLength(lines).round(),
-    lines: cutStreet(lines, ini, fim),
-    a: ga.point,
-    b: gb.point,
-  );
+  return segmentFromSnaps(lines, ga, gb);
 }
 
 /// Linhas e metros de um trecho já escolhido, sem abrir o mapa
@@ -209,9 +422,8 @@ SegmentCalc calculateSegment(List<StreetLine> lines, LatLng a, LatLng b) {
   final ga = snapToStreet(lines, a.latitude, a.longitude);
   final gb = snapToStreet(lines, b.latitude, b.longitude);
   if (ga == null || gb == null) return (lines: const <StreetLine>[], meters: 0);
-  final ini = math.min(ga.m, gb.m);
-  final fim = math.max(ga.m, gb.m);
-  return (lines: cutStreet(lines, ini, fim), meters: (fim - ini).round());
+  final path = segmentPath(lines, ga, gb);
+  return (lines: path.lines, meters: path.meters.round());
 }
 
 /// "220 m" ou "1,2 km".

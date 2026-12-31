@@ -14,6 +14,54 @@ String? _text(Object? value) {
   return trimmed.isEmpty ? null : trimmed;
 }
 
+/// Ponto cadastrado a até 1 km do ponto de encontro (`nearby_points`):
+/// onde não bater, Salão do Reino etc. A observação só vem para quem está
+/// logado na congregação.
+class FieldNearbyPoint {
+  const FieldNearbyPoint({
+    required this.latitude,
+    required this.longitude,
+    required this.type,
+    required this.address,
+    this.color,
+    this.icon,
+    this.imageUrl,
+    this.title,
+    this.note,
+  });
+
+  static FieldNearbyPoint? tryParse(Map<String, dynamic> json) {
+    final lat = _doubleOrNull(json['latitude']);
+    final lng = _doubleOrNull(json['longitude']);
+    if (lat == null || lng == null) return null;
+    return FieldNearbyPoint(
+      latitude: lat,
+      longitude: lng,
+      type: _text(json['type']) ?? '',
+      address: _text(json['address']) ?? 'Ponto no mapa',
+      color: _text(json['color']),
+      icon: _text(json['icon']),
+      imageUrl: _text(json['image_url']),
+      title: _text(json['title']),
+      note: _text(json['note']),
+    );
+  }
+
+  final double latitude;
+  final double longitude;
+
+  /// Nome do tipo, para o crachá.
+  final String type;
+  final String address;
+
+  /// Cor do tipo em `#rrggbb`, quando o servidor informa.
+  final String? color;
+  final String? icon;
+  final String? imageUrl;
+  final String? title;
+  final String? note;
+}
+
 class FieldPublicOuting {
   const FieldPublicOuting({
     required this.id,
@@ -28,6 +76,7 @@ class FieldPublicOuting {
     this.leader,
     this.groups = const [],
     this.note,
+    this.nearbyPoints = const [],
   });
 
   factory FieldPublicOuting.fromJson(Map<String, dynamic> json) =>
@@ -47,6 +96,11 @@ class FieldPublicOuting {
             .whereType<String>()
             .toList(growable: false),
         note: _text(json['note']),
+        nearbyPoints: (json['nearby_points'] as List? ?? const [])
+            .whereType<Map>()
+            .map((p) => FieldNearbyPoint.tryParse(Map<String, dynamic>.from(p)))
+            .whereType<FieldNearbyPoint>()
+            .toList(growable: false),
       );
 
   final int id;
@@ -61,6 +115,9 @@ class FieldPublicOuting {
   final String? leader;
   final List<String> groups;
   final String? note;
+
+  /// Pontos cadastrados perto do ponto de encontro (vazio em servidor antigo).
+  final List<FieldNearbyPoint> nearbyPoints;
 
   /// "quarta-feira, 2 de dezembro de 2026" (ou a data crua se inválida).
   String get dateLabel {

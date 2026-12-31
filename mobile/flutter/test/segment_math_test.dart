@@ -62,9 +62,12 @@ void main() {
       expect(c.b.latitude, closeTo(-22.436218449286727, 1e-9));
       expect(c.lines, hasLength(2));
       expect(c.lines[0], hasLength(3));
-      expect(c.lines[0][0].longitude, closeTo(-43.12720000403449, 1e-9));
-      expect(c.lines[1][1].latitude, closeTo(-22.436218193341038, 1e-9));
-      expect(c.lines[1][1].longitude, closeTo(-43.119336354994225, 1e-9));
+      expect(c.lines[0][0].latitude, closeTo(-22.43, 1e-9));
+      expect(c.lines[0][0].longitude, closeTo(-43.1272, 1e-9));
+      expect(c.lines[1][0].latitude, closeTo(-22.434, 1e-9));
+      expect(c.lines[1][1].latitude, closeTo(-22.436218449286727, 1e-9));
+      expect(c.lines[1][1].longitude, closeTo(-43.11933616303496, 1e-9));
+      expect(c.intervals, hasLength(1));
     },
   );
 
@@ -118,5 +121,84 @@ void main() {
     final b = segmentCoverage(1000, [(0, 500), (500, 990)]);
     expect(b.covered, 990);
     expect(b.complete, isTrue);
+  });
+
+  group('caminho pela rua (mesmos casos de CecTrechoTest)', () {
+    // Segmentos gravados fora de ordem, um invertido e uma ramificação.
+    const lng = -43.1270;
+    final linhas = <StreetLine>[
+      [const LatLng(-22.4230, lng), const LatLng(-22.4250, lng)],
+      [const LatLng(-22.4190, lng), const LatLng(-22.4170, lng)],
+      [const LatLng(-22.4190, lng), const LatLng(-22.4230, lng)],
+      [const LatLng(-22.4210, lng), const LatLng(-22.4210, -43.1260)],
+    ];
+
+    test('segue a rua entre os pontos, não as pontas da cadeia', () {
+      final c = calculateSegment(
+        linhas,
+        const LatLng(-22.4240, lng),
+        const LatLng(-22.4180, lng),
+      );
+      expect(c.meters, closeTo(663, 3));
+      expect(c.lines, hasLength(1));
+      final lats = c.lines[0].map((p) => p.latitude);
+      expect(
+        lats.reduce((a, b) => a < b ? a : b),
+        closeTo(-22.4240, 1e-5),
+      );
+      expect(
+        lats.reduce((a, b) => a > b ? a : b),
+        closeTo(-22.4180, 1e-5),
+      );
+      expect(c.startM, 0);
+      expect(c.endM, 884);
+      expect(c.intervals, hasLength(3));
+      expect(
+        segmentCoverage(c.totalM.toDouble(), c.intervals).complete,
+        isFalse,
+      );
+    });
+
+    test('trecho que entra pela ramificação', () {
+      final c = calculateSegment(
+        linhas,
+        const LatLng(-22.4210, -43.1262),
+        const LatLng(-22.4225, lng),
+      );
+      expect(c.meters, closeTo(82 + 166, 4));
+      expect(c.lines, hasLength(1));
+      expect(c.lines[0], hasLength(3));
+      expect(c.startM, 663);
+      expect(c.endM, 967);
+    });
+
+    test('dois trechos que se completam somam a rua sem contar em dobro', () {
+      final tres = linhas.sublist(0, 3);
+      final a = calculateSegment(
+        tres,
+        const LatLng(-22.4170, lng),
+        const LatLng(-22.4212, lng),
+      );
+      final b = calculateSegment(
+        tres,
+        const LatLng(-22.4208, lng),
+        const LatLng(-22.4250, lng),
+      );
+      final cob = segmentCoverage(a.totalM.toDouble(), [
+        ...a.intervals,
+        ...b.intervals,
+      ]);
+      expect(cob.complete, isTrue);
+    });
+
+    test('linesOfSegment usa o mesmo caminho', () {
+      final r = linesOfSegment(
+        linhas,
+        const LatLng(-22.4240, lng),
+        const LatLng(-22.4180, lng),
+      );
+      expect(r.meters, closeTo(663, 3));
+      expect(r.lines, hasLength(1));
+    });
   });
 }

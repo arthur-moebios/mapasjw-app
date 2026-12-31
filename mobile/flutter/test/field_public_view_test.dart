@@ -21,6 +21,7 @@ Map<String, dynamic> _outing(
   bool cancelled = false,
   bool withMap = true,
   String? link = 'https://www.google.com/maps?q=-22.5,-43.1',
+  List<Map<String, dynamic>>? nearby,
 }) => {
   'id': id,
   'date': date,
@@ -34,6 +35,24 @@ Map<String, dynamic> _outing(
   'leader': 'Irmão Fictício',
   'groups': ['Todos os grupos'],
   'note': 'Levar água',
+  'nearby_points': ?nearby,
+};
+
+Map<String, dynamic> _point(
+  String address,
+  String type, {
+  String color = '#b3261e',
+  String? note,
+}) => {
+  'latitude': -22.501,
+  'longitude': -43.101,
+  'type': type,
+  'color': color,
+  'icon': null,
+  'image_url': null,
+  'address': address,
+  'title': null,
+  'note': note,
 };
 
 Map<String, dynamic> _view({
@@ -115,6 +134,27 @@ Future<void> _pump(WidgetTester tester, _Fake fake) async {
 
 void main() {
   group('modelo', () {
+    test('pontos perto: lê os válidos e tolera servidor antigo', () {
+      final novo = FieldPublicOuting.fromJson(
+        _outing(
+          1,
+          '2026-12-02',
+          nearby: [
+            _point('Rua do Sol, 6 - Centro', 'Não bater', note: 'Cão'),
+            {'address': 'sem coordenadas', 'type': 'X'},
+          ],
+        ),
+      );
+      expect(novo.nearbyPoints, hasLength(1));
+      expect(novo.nearbyPoints.single.type, 'Não bater');
+      expect(novo.nearbyPoints.single.note, 'Cão');
+      expect(novo.nearbyPoints.single.color, '#b3261e');
+      expect(
+        FieldPublicOuting.fromJson(_outing(2, '2026-12-02')).nearbyPoints,
+        isEmpty,
+      );
+    });
+
     test('analisa a saída em destaque e as próximas', () {
       final view = FieldPublicView.fromJson(
         _view(
@@ -268,6 +308,65 @@ void main() {
       // Destaque e saída da lista levam "Como chegar".
       expect(find.text('Como chegar'), findsOneWidget);
       expect(find.byTooltip('Como chegar'), findsOneWidget);
+    });
+
+    testWidgets('destaque lista os pontos marcados perto, com crachá', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _Fake(
+          _view(
+            featured: _outing(
+              301,
+              '2026-12-02',
+              nearby: [
+                _point('Rua do Sol, 6 - Centro', 'Não bater', note: 'Cão'),
+                _point('Rua da Lua, 7 - Centro', 'Salão do Reino'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('MARCADOS PERTO DESTA SAÍDA'), findsOneWidget);
+      expect(find.text('Rua do Sol, 6 - Centro'), findsOneWidget);
+      expect(find.text('Cão'), findsOneWidget);
+      expect(find.text('NÃO BATER'), findsOneWidget);
+      expect(find.text('SALÃO DO REINO'), findsOneWidget);
+    });
+
+    testWidgets('mapa da saída seguinte só nasce ao tocar em Ver mapa', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _Fake(
+          _view(
+            featured: _outing(301, '2026-12-02'),
+            upcoming: [
+              _outing(
+                302,
+                '2026-12-09',
+                nearby: [_point('Rua da Lua, 7 - Centro', 'Não bater')],
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(find.byType(AppMap), findsOneWidget);
+      expect(find.text('Rua da Lua, 7 - Centro'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('ver-mapa-302')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppMap), findsNWidgets(2));
+      expect(find.text('Rua da Lua, 7 - Centro'), findsOneWidget);
+      expect(find.text('Ocultar mapa'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ver-mapa-302')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppMap), findsOneWidget);
     });
 
     testWidgets('cancelada em destaque leva o selo e some o botão de mapa', (

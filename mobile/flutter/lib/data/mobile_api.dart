@@ -622,6 +622,22 @@ class MobileApi {
     );
   }
 
+  /// "Pedir dados no WhatsApp" ao dirigente da saída. Resposta: `status`
+  /// `fila` | `links` | `copiar`; 409 quando já foi enviado (use [force]).
+  Future<Map<String, dynamic>> requestFieldOutingReport({
+    required String token,
+    required int congregationId,
+    required int outingId,
+    bool force = false,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/mobile/field-outings/$outingId/request-report',
+      data: {if (force) 'forcar': true},
+      options: _authenticated(token, congregationId),
+    );
+    return response.data ?? const {};
+  }
+
   Future<Map<String, dynamic>> repeatPreviousFieldWeek({
     required String token,
     required int congregationId,

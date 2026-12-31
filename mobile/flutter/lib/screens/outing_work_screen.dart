@@ -153,6 +153,11 @@ class _OutingWorkScreenState extends ConsumerState<OutingWorkScreen> {
         _date = data.date.isNotEmpty && data.date.compareTo(today) <= 0
             ? data.date
             : today;
+        // Cartão concluído: a nova volta começa no dia seguinte ao fechamento.
+        final min = data.minDate;
+        if (min != null && min.isNotEmpty && _date.compareTo(min) < 0) {
+          _date = min.compareTo(today) <= 0 ? min : today;
+        }
         _loading = false;
       });
     } on Object catch (error) {
@@ -167,10 +172,23 @@ class _OutingWorkScreenState extends ConsumerState<OutingWorkScreen> {
   Future<void> _pickDate() async {
     final now = DateTime.now();
     final current = DateTime.tryParse(_date) ?? now;
+    final min = DateTime.tryParse(_data?.minDate ?? '');
+    var first = DateTime(now.year - 1);
+    if (min != null && min.isAfter(first)) first = min;
+    if (first.isAfter(now)) {
+      showAppToast(
+        context,
+        'Só dá para registrar a partir de ${_dateLabel(_dateKey(first))}.',
+      );
+      return;
+    }
+    final initial = current.isAfter(now)
+        ? now
+        : (current.isBefore(first) ? first : current);
     final picked = await showDatePicker(
       context: context,
-      initialDate: current.isAfter(now) ? now : current,
-      firstDate: DateTime(now.year - 1),
+      initialDate: initial,
+      firstDate: first,
       lastDate: now,
     );
     if (picked != null && mounted) setState(() => _date = _dateKey(picked));

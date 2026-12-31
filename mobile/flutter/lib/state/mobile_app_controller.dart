@@ -100,6 +100,8 @@ class MobileAppState {
     this.canUpdateLetterStatus = false,
     this.canManageTerritoryDesignations = false,
     this.canViewPeople = false,
+    this.canManageInvitations = false,
+    this.invitationsUrl,
     this.canViewAttendance = false,
     this.canViewProgramacoes = false,
     this.canViewCart = false,
@@ -178,6 +180,10 @@ class MobileAppState {
   final bool canUpdateLetterStatus;
   final bool canManageTerritoryDesignations;
   final bool canViewPeople;
+
+  /// Pode gerar convites; [invitationsUrl] é a página do site onde se convida.
+  final bool canManageInvitations;
+  final String? invitationsUrl;
   final bool canViewAttendance;
 
   /// `prog.view` / `tpl.view`: o bootstrap precisa expor `can_view_programacoes`
@@ -299,6 +305,8 @@ class MobileAppState {
     bool? canUpdateLetterStatus,
     bool? canManageTerritoryDesignations,
     bool? canViewPeople,
+    bool? canManageInvitations,
+    String? invitationsUrl,
     bool? canViewAttendance,
     bool? canViewProgramacoes,
     bool? canViewCart,
@@ -401,6 +409,8 @@ class MobileAppState {
       canManageTerritoryDesignations:
           canManageTerritoryDesignations ?? this.canManageTerritoryDesignations,
       canViewPeople: canViewPeople ?? this.canViewPeople,
+      canManageInvitations: canManageInvitations ?? this.canManageInvitations,
+      invitationsUrl: invitationsUrl ?? this.invitationsUrl,
       canViewAttendance: canViewAttendance ?? this.canViewAttendance,
       canViewProgramacoes: canViewProgramacoes ?? this.canViewProgramacoes,
       canViewCart: canViewCart ?? this.canViewCart,
@@ -937,6 +947,8 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       canManageTerritoryDesignations:
           bootstrap['can_manage_territory_designations'] == true,
       canViewPeople: bootstrap['can_view_people'] == true,
+      canManageInvitations: bootstrap['can_manage_invitations'] == true,
+      invitationsUrl: bootstrap['invitations_url'] as String?,
       canViewAttendance: bootstrap['can_view_attendance'] == true,
       canViewProgramacoes: bootstrap['can_view_programacoes'] == true,
       canViewCart: bootstrap['can_view_cart'] == true,
@@ -1885,6 +1897,21 @@ class MobileAppController extends AsyncNotifier<MobileAppState> {
       situation: situation,
     );
     await refreshFieldCalendar(month: month, force: true);
+  }
+
+  /// Pede ao dirigente, pelo WhatsApp, os dados da saída. Com [force], reenvia
+  /// mesmo que o pedido já tenha saído. Lança `DioException` 409 se já enviado.
+  Future<Map<String, dynamic>> requestFieldOutingReport(
+    int outingId, {
+    bool force = false,
+  }) async {
+    final (token, congregationId) = _fieldSession();
+    return _api.requestFieldOutingReport(
+      token: token,
+      congregationId: congregationId,
+      outingId: outingId,
+      force: force,
+    );
   }
 
   Future<Map<String, dynamic>> repeatPreviousFieldWeek(String date) async {

@@ -114,7 +114,11 @@ class _StreetCardDetailScreenState
     final situation =
         CardSituation.fromSummary(summary) ??
         CardSituation.fromSummary(widget.card);
-    final canWork = appState?.canManageTerritoryCards ?? false;
+    // Registrar vale em qualquer estado (concluído abre nova volta), menos
+    // inatingível.
+    final canWork =
+        (appState?.canManageTerritoryCards ?? false) &&
+        (summary.statusKey ?? widget.card.statusKey) != 'inatingivel';
     final destination = _destinationOf(detail);
     final streetCount = detail.streets.map((s) => s.name).toSet().length;
     final km = summary.meters != null

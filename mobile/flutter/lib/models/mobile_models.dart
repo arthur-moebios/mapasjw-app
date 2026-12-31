@@ -1863,6 +1863,7 @@ class FieldOuting {
     this.location,
     this.recurrenceId,
     this.informational = false,
+    this.canRequestReport = false,
   });
 
   final int id;
@@ -1881,6 +1882,10 @@ class FieldOuting {
 
   /// Saída online/informativa: não pede o registro "Onde foi trabalhado?".
   final bool informational;
+
+  /// A saída já chegou, tem dirigente e ninguém registrou o trabalho: dá para
+  /// "Pedir dados no WhatsApp" (quem gere saídas). Falso em servidor antigo.
+  final bool canRequestReport;
 
   factory FieldOuting.fromJson(Map<String, dynamic> json) {
     final locationJson = json['location'];
@@ -1921,6 +1926,7 @@ class FieldOuting {
           : null,
       recurrenceId: (json['recurrence_id'] as num?)?.toInt(),
       informational: json['informational'] == true,
+      canRequestReport: json['can_request_report'] == true,
     );
   }
 }

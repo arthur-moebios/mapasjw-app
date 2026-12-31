@@ -583,7 +583,9 @@ class CasaStreetSheetBody extends StatelessWidget {
         children: [
           CardWorkDetailBlock(cardId: card.id, flat: true),
           const SizedBox(height: 4),
-          if (canRegister)
+          // Vale nos três estados (não trabalhado, em andamento e concluído,
+          // que abre nova volta); só o inatingível não recebe registro.
+          if (canRegister && card.statusKey != 'inatingivel')
             AppButton.primary(
               key: const ValueKey('mapa-registrar-trabalho'),
               label: 'Registrar trabalho',

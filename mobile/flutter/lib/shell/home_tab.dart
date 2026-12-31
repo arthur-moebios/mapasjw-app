@@ -4,6 +4,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../location/distance.dart';
+import '../location/ui/route_widgets.dart';
 import '../state/mobile_app_controller.dart';
 import '../ui/ui.dart';
 import 'shell_data.dart';
@@ -86,6 +88,20 @@ class HomeTab extends ConsumerWidget {
               ],
               const SizedBox(height: 16),
               _TodayCard(data.today),
+              // Com o trajeto interrompido, o cartão do topo já oferece
+              // continuar ou encerrar: não repete a ação aqui.
+              if (app != null &&
+                  app.canRecordRoutes &&
+                  !app.routeInterrupted) ...[
+                const SizedBox(height: 16),
+                _BrandShortcut(
+                  key: const ValueKey('atalho-trajeto'),
+                  icon: AppIcons.rota,
+                  title: _routeTitle(app),
+                  subtitle: _routeSubtitle(app, data.myOuting),
+                  onTap: () => openItem(context, 'app.trajeto', const {}, ''),
+                ),
+              ],
               if (data.cards.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 _CardsGrid(data.cards),
@@ -123,20 +139,27 @@ class HomeTab extends ConsumerWidget {
         ),
       );
     }
-    if (app != null && app.canRecordRoutes) {
-      rows.add(
-        AppListRow(
-          key: const ValueKey('atalho-trajeto'),
-          icon: AppIcons.rota,
-          iconTone: app.isTracking ? AppStatusTone.green : AppStatusTone.brand,
-          title: app.isTracking ? 'Trajeto em andamento' : 'Registrar trajeto',
-          subtitle: app.isTracking ? 'Toque para ver o mapa' : null,
-          onTap: () => openItem(context, 'app.trajeto', const {}, ''),
-        ),
-      );
-    }
     if (rows.isEmpty) return const [];
     return [const SizedBox(height: 16), AppListCard(children: rows)];
+  }
+
+  String _routeTitle(MobileAppState app) {
+    if (!app.isTracking) return 'Registrar trajeto';
+    return app.isRoutePaused ? 'Trajeto pausado' : 'Trajeto em andamento';
+  }
+
+  /// Em andamento: distância e tempo ao vivo; parado, a saída da pessoa
+  /// (quando ela dirige uma hoje) ou a explicação do que o trajeto faz.
+  String _routeSubtitle(MobileAppState app, MyOuting? outing) {
+    if (app.isTracking) {
+      if (app.routeMeters > 0 || app.routeActiveSeconds > 0) {
+        return '${formatDistance(app.routeMeters)} · '
+            '${formatMinutes(liveRouteSeconds(app))}';
+      }
+      return 'Toque para ver o mapa';
+    }
+    if (outing != null) return outing.subtitle;
+    return 'Grava o caminho e reconhece os cartões';
   }
 
   String? _myDayLine(HomeMyDay? d) {
@@ -399,16 +422,27 @@ class _TodayRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            item.title,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              height: 1.25,
-              color: item.empty ? AppColors.inkWeak : AppColors.ink,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  item.title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    height: 1.25,
+                    color: item.empty ? AppColors.inkWeak : AppColors.ink,
+                  ),
+                ),
+              ),
+              if (item.mine) ...[
+                const SizedBox(width: 8),
+                const AppStatusChip('Você', AppStatusTone.blue),
+              ],
+            ],
           ),
           if (item.detail.isNotEmpty)
             Text(

@@ -1,11 +1,18 @@
 import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/screens/field_outings_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Map<String, dynamic> _saida(int id, String data, String hora, String local) => {
+Map<String, dynamic> _saida(
+  int id,
+  String data,
+  String hora,
+  String local, {
+  bool? podePedir,
+}) => {
   'id': id,
   'date': data,
   'time': hora,
@@ -17,6 +24,7 @@ Map<String, dynamic> _saida(int id, String data, String hora, String local) => {
   'situation': {'slug': 'pendente', 'label': 'Pendente'},
   'territory_cards': [],
   'street_points': [],
+  'can_request_report': ?podePedir,
 };
 
 FieldCalendarData _mes(String mes, List<Map<String, dynamic>> saidas) =>
@@ -36,8 +44,33 @@ class _Fake extends MobileAppController {
   final Map<String, FieldCalendarData> meses;
   final pedidos = <String>[];
 
+  /// Pedidos de dados ao dirigente: `true` quando foi com `forcar`.
+  final relatorios = <bool>[];
+  bool jaEnviado = false;
+
   /// Sem internet: o mês pedido não vem e fica o aviso de erro.
   bool offline = false;
+
+  @override
+  Future<Map<String, dynamic>> requestFieldOutingReport(
+    int outingId, {
+    bool force = false,
+  }) async {
+    relatorios.add(force);
+    if (jaEnviado && !force) {
+      final request = RequestOptions(path: '/x');
+      throw DioException(
+        requestOptions: request,
+        type: DioExceptionType.badResponse,
+        response: Response<Map<String, dynamic>>(
+          requestOptions: request,
+          statusCode: 409,
+          data: {'message': 'Já enviado a Ana Lima.'},
+        ),
+      );
+    }
+    return {'status': 'fila'};
+  }
 
   @override
   Future<MobileAppState> build() async => MobileAppState(
@@ -196,4 +229,57 @@ void main() {
       },
     );
   }
+
+  testWidgets('Pedir dados no WhatsApp só aparece na saída que pode pedir', (
+    tester,
+  ) async {
+    await _abrir(tester, {
+      '2026-12': _mes('2026-12', [
+        _saida(5, '2026-12-29', '09:00', 'Rua das Palmeiras', podePedir: true),
+      ]),
+    });
+    await tester.tap(find.byTooltip('Opções da saída'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pedir dados no WhatsApp'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await _abrir(tester, {
+      '2026-12': _mes('2026-12', [
+        _saida(5, '2026-12-29', '09:00', 'Rua das Palmeiras'),
+      ]),
+    });
+    await tester.tap(find.byTooltip('Opções da saída'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pedir dados no WhatsApp'), findsNothing);
+  });
+
+  testWidgets('pedido já enviado pede confirmação antes de reenviar', (
+    tester,
+  ) async {
+    final fake = await _abrir(tester, {
+      '2026-12': _mes('2026-12', [
+        _saida(5, '2026-12-29', '09:00', 'Rua das Palmeiras', podePedir: true),
+      ]),
+    });
+    fake.jaEnviado = true;
+    await tester.tap(find.byTooltip('Opções da saída'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pedir dados no WhatsApp'));
+    await tester.pumpAndSettle();
+    expect(fake.relatorios, [false]);
+    expect(find.text('Pedido já enviado'), findsOneWidget);
+    expect(find.textContaining('Já enviado a Ana Lima.'), findsOneWidget);
+
+    await tester.tap(find.text('Enviar de novo'));
+    await tester.pumpAndSettle();
+    expect(fake.relatorios, [false, true]);
+    expect(find.text('Pedido enviado pelo WhatsApp.'), findsOneWidget);
+  });
+
+  test('can_request_report é opcional e falso em servidor antigo', () {
+    final antigo = _saida(1, '2026-12-29', '09:00', 'Praça');
+    final novo = _saida(1, '2026-12-29', '09:00', 'Praça', podePedir: true);
+    expect(FieldOuting.fromJson(antigo).canRequestReport, isFalse);
+    expect(FieldOuting.fromJson(novo).canRequestReport, isTrue);
+  });
 }

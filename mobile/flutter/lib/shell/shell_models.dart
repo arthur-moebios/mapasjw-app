@@ -272,6 +272,7 @@ class TodayItem {
     required this.route,
     this.past = false,
     this.empty = false,
+    this.mine = false,
     this.params = const {},
     this.url = '',
   });
@@ -283,6 +284,7 @@ class TodayItem {
     type: _s(j['type']),
     past: _b(j['past']),
     empty: _b(j['empty']),
+    mine: _b(j['mine']),
     route: _s(j['route']),
     params: _params(j['params']),
     url: _s(j['url']),
@@ -296,9 +298,45 @@ class TodayItem {
   final String type;
   final bool past;
   final bool empty;
+
+  /// A pessoa é a dirigente desta saída (servidor antigo não manda: false).
+  final bool mine;
   final String route;
   final Map<String, String> params;
   final String url;
+}
+
+/// A próxima saída de hoje em que a pessoa dirige (`my_outing` do início).
+class MyOuting {
+  const MyOuting({
+    required this.time,
+    required this.place,
+    this.id = 0,
+    this.route = '',
+    this.params = const {},
+    this.url = '',
+  });
+
+  factory MyOuting.fromJson(Map<String, dynamic> j) => MyOuting(
+    id: _i(j['id']),
+    time: _s(j['time']),
+    place: _s(j['place']),
+    route: _s(j['route']),
+    params: _params(j['params']),
+    url: _s(j['url']),
+  );
+
+  final int id;
+  final String time;
+  final String place;
+  final String route;
+  final Map<String, String> params;
+  final String url;
+
+  /// "Sua saída das 09:00 · Av Exemplo, 100".
+  String get subtitle =>
+      'Sua saída${time.isEmpty ? '' : ' das $time'}'
+      '${place.isEmpty ? '' : ' · $place'}';
 }
 
 class HomeCard {
@@ -370,6 +408,7 @@ class HomeData {
     this.cards = const [],
     this.myGroups = const [],
     this.myDay,
+    this.myOuting,
   });
 
   factory HomeData.fromJson(Map<String, dynamic> j) {
@@ -394,6 +433,9 @@ class HomeData {
       myDay: j['my_day'] is Map
           ? HomeMyDay.fromJson(Map<String, dynamic>.from(j['my_day'] as Map))
           : null,
+      myOuting: j['my_outing'] is Map
+          ? MyOuting.fromJson(Map<String, dynamic>.from(j['my_outing'] as Map))
+          : null,
     );
   }
 
@@ -407,6 +449,7 @@ class HomeData {
   final List<HomeCard> cards;
   final List<HomeGroup> myGroups;
   final HomeMyDay? myDay;
+  final MyOuting? myOuting;
 }
 
 class SearchResult {

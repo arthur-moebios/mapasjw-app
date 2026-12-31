@@ -100,17 +100,7 @@ class _StreetSegmentScreenState extends ConsumerState<StreetSegmentScreen> {
     final a = _a;
     final b = _b;
     if (a == null || b == null) return null;
-    final ini = a.m < b.m ? a.m : b.m;
-    final fim = a.m < b.m ? b.m : a.m;
-    return SegmentCalc(
-      startM: ini.round(),
-      endM: fim.round(),
-      meters: (fim - ini).round(),
-      totalM: 0,
-      lines: cutStreet(_lines, ini, fim),
-      a: a.point,
-      b: b.point,
-    );
+    return segmentFromSnaps(_lines, a, b);
   }
 
   /// Aplica a sequência do site: o primeiro ponto é A, o segundo é B, e um
@@ -137,7 +127,9 @@ class _StreetSegmentScreenState extends ConsumerState<StreetSegmentScreen> {
       }
       final a = _a;
       final b = _b;
-      if (a != null && b != null && (a.m - b.m).abs() < segmentMinMeters) {
+      if (a != null &&
+          b != null &&
+          segmentFromSnaps(_lines, a, b).meters < segmentMinMeters) {
         _b = null;
         _error = 'Os pontos ficaram muito perto. Toque em outro ponto B.';
       }
@@ -163,7 +155,9 @@ class _StreetSegmentScreenState extends ConsumerState<StreetSegmentScreen> {
       }
       final a = _a;
       final b = _b;
-      if (a != null && b != null && (a.m - b.m).abs() < segmentMinMeters) {
+      if (a != null &&
+          b != null &&
+          segmentFromSnaps(_lines, a, b).meters < segmentMinMeters) {
         if (isB) {
           _b = null;
         } else {

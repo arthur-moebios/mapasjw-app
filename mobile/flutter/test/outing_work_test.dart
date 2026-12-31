@@ -425,6 +425,62 @@ void segmentTests() {
       },
     );
 
+    test('cartão concluído traz aviso, fechamento e data mínima', () {
+      final antigo = OutingWorkData.fromJson(_payload());
+      expect(antigo.cardStatus, isNull);
+      expect(antigo.completedAt, isNull);
+      expect(antigo.minDate, isNull);
+
+      final data = OutingWorkData.fromJson({
+        ..._payload(),
+        'notice': 'Concluído em 09/11/2026. Registrar agora começa uma nova '
+            'volta.',
+        'card_status': 'concluido',
+        'completed_at': '2026-11-09',
+        'min_date': '2026-11-10',
+      });
+      expect(data.cardStatus, 'concluido');
+      expect(data.completedAt, '2026-11-09');
+      expect(data.minDate, '2026-11-10');
+    });
+
+    testWidgets('cartão concluído: aviso de nova volta e data a partir do '
+        'dia seguinte ao fechamento', (tester) async {
+      appMapPlaceholder = true;
+      await tester.binding.setSurfaceSize(const Size(390, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        featureApp(
+          FakeServer((r) => (200, <String, Object?>{})),
+          OutingWorkScreen(
+            outingId: 0,
+            month: '',
+            canSave: true,
+            title: 'Registrar trabalho',
+            loader: (ref) async => OutingWorkData.fromJson({
+              ..._payload(),
+              'outing': {'id': 0, 'date': '2026-11-07'},
+              'notice':
+                  'Concluído em 09/11/2026. Registrar agora começa uma nova '
+                  'volta.',
+              'card_status': 'concluido',
+              'completed_at': '2026-11-09',
+              'min_date': '2026-11-10',
+            }),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Concluído em 09/11/2026. Registrar agora começa uma nova volta.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('10/11/2026'), findsOneWidget);
+      expect(find.textContaining('07/11/2026'), findsNothing);
+    });
+
     testWidgets('saída informativa dispensa o registro', (tester) async {
       await tester.pumpWidget(
         featureApp(

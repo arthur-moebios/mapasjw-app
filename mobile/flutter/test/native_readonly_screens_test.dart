@@ -1,8 +1,10 @@
 import 'package:cartas/models/cart.dart';
 import 'package:cartas/models/field_locations.dart';
+import 'package:cartas/models/mobile_models.dart';
 import 'package:cartas/models/programacoes.dart';
 import 'package:cartas/screens/cart_screen.dart';
 import 'package:cartas/screens/field_locations_screen.dart';
+import 'package:cartas/screens/people_screen.dart';
 import 'package:cartas/screens/programacoes_screen.dart';
 import 'package:cartas/state/mobile_app_controller.dart';
 import 'package:flutter/material.dart';
@@ -199,6 +201,18 @@ class _Fake extends MobileAppController {
   Future<MobileAppState> build() async => initial;
 
   @override
+  Future<List<MobilePerson>> loadNativePeople() async => const [
+    MobilePerson(
+      id: 1,
+      name: 'Ana Lima',
+      email: 'ana@exemplo.test',
+      profile: 'Publicador',
+      isActive: true,
+      isSelf: false,
+    ),
+  ];
+
+  @override
   Future<ProgramacoesMonth> loadProgramacoes({
     required String type,
     String? month,
@@ -304,6 +318,28 @@ void main() {
           reason: m,
         );
       }
+    }
+  });
+
+  testWidgets('Pessoas: Convidar aparece só para quem gere convites', (
+    tester,
+  ) async {
+    for (final allowed in [true, false]) {
+      final state = MobileAppState(
+        canViewPeople: true,
+        canManageInvitations: allowed,
+        invitationsUrl: allowed
+            ? 'https://exemplo.test/cartas/pessoas?filtro=sem-conta'
+            : null,
+        selectedCongregationId: 17,
+      );
+      await tester.pumpWidget(_app(_Fake(state), const PeopleScreen()));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Ana Lima'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('acao-convidar')),
+        allowed ? findsOneWidget : findsNothing,
+      );
     }
   });
 

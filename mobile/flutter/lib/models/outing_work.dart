@@ -202,6 +202,9 @@ class OutingWorkData {
     this.noRecordNeeded = false,
     this.notice,
     this.awaitingMigration = false,
+    this.cardStatus,
+    this.completedAt,
+    this.minDate,
   });
 
   final int outingId;
@@ -214,6 +217,13 @@ class OutingWorkData {
   final String? notice;
   final bool awaitingMigration;
   final List<OutingWorkCandidate> candidates;
+
+  /// Só no registro rápido de um cartão: situação (`pendente`,
+  /// `em_andamento`, `concluido`, `inatingivel`), quando concluiu e a primeira
+  /// data aceita (dia seguinte ao fechamento). Nulos em servidor antigo.
+  final String? cardStatus;
+  final String? completedAt;
+  final String? minDate;
 
   factory OutingWorkData.fromJson(Map<String, dynamic> json) {
     final outing = Map<String, dynamic>.from(
@@ -236,6 +246,9 @@ class OutingWorkData {
       noRecordNeeded: json['no_record_needed'] == true,
       notice: json['notice'] as String?,
       awaitingMigration: json['awaiting_migration'] == true,
+      cardStatus: json['card_status'] as String?,
+      completedAt: json['completed_at'] as String?,
+      minDate: json['min_date'] as String?,
       candidates: (json['candidates'] as List? ?? const [])
           .whereType<Map>()
           .map(

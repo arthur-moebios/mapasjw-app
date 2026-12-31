@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cartas/features/profile/profile_models.dart';
+import 'package:cartas/location/route_recorder.dart';
 import 'package:cartas/location/ui/map_placeholder.dart';
 import 'package:cartas/screens/login_screen.dart';
 import 'package:cartas/shell/account_tab.dart';
@@ -394,6 +395,120 @@ void main() {
     expect(find.text('50'), findsOneWidget);
     expect(find.text('Registrar trajeto'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Início: Registrar trajeto em destaque abaixo de Hoje, com a '
+      'saída de quem dirige', (tester) async {
+    final home = {
+      ..._home(),
+      'today': [
+        {
+          'time': '09:00',
+          'title': 'Sua saída · Av Exemplo, 100',
+          'detail': 'Dirigente: Ana Lima',
+          'type': 'Campo',
+          'past': false,
+          'empty': false,
+          'mine': true,
+          'route': 'cartas.campo',
+          'params': <String, Object>{},
+          'url': 'https://exemplo.test/campo',
+        },
+      ],
+      'my_outing': {
+        'id': 5,
+        'time': '09:00',
+        'place': 'Av Exemplo, 100',
+        'route': 'cartas.campo',
+        'params': <String, Object>{},
+        'url': 'https://exemplo.test/campo',
+      },
+    };
+    await _pump(
+      tester,
+      shell: _shell(modules: [_casa], center: 'novo', slot: 'pendencias'),
+      home: home,
+    );
+    expect(find.byKey(const ValueKey('atalho-trajeto')), findsOneWidget);
+    expect(find.text('Registrar trajeto'), findsOneWidget);
+    expect(find.text('Sua saída das 09:00 · Av Exemplo, 100'), findsOneWidget);
+    expect(find.text('Sua saída · Av Exemplo, 100'), findsOneWidget);
+    expect(find.text('Você'), findsOneWidget);
+    // Logo abaixo do cartão Hoje e antes dos cartões de módulo.
+    final hoje = tester.getTopLeft(find.byKey(const ValueKey('cartao-hoje')));
+    final atalho = tester.getTopLeft(
+      find.byKey(const ValueKey('atalho-trajeto')),
+    );
+    final modulo = tester.getTopLeft(find.byKey(const ValueKey('cartao-casa')));
+    expect(atalho.dy, greaterThan(hoje.dy));
+    expect(modulo.dy, greaterThan(atalho.dy));
+  });
+
+  testWidgets('Início: sem saída própria o atalho explica o que o trajeto faz, '
+      'e a saída de outro não ganha crachá', (tester) async {
+    await _pump(
+      tester,
+      shell: _shell(modules: [_casa], center: 'novo', slot: 'pendencias'),
+    );
+    expect(
+      find.text('Grava o caminho e reconhece os cartões'),
+      findsOneWidget,
+    );
+    expect(find.text('Você'), findsNothing);
+  });
+
+  testWidgets('Início: trajeto em andamento mostra distância e tempo; '
+      'pausado, avisa', (tester) async {
+    await _pump(
+      tester,
+      state: _manager.copyWith(
+        isTracking: true,
+        routeMeters: 1234,
+        routeActiveSeconds: 600,
+      ),
+      shell: _shell(modules: [_casa], center: 'novo', slot: 'pendencias'),
+    );
+    expect(find.text('Trajeto em andamento'), findsWidgets);
+    expect(find.text('1,2 km · 10 min'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await _pump(
+      tester,
+      state: _manager.copyWith(isTracking: true, isRoutePaused: true),
+      shell: _shell(modules: [_casa], center: 'novo', slot: 'pendencias'),
+    );
+    expect(find.text('Trajeto pausado'), findsWidgets);
+    expect(find.text('Toque para ver o mapa'), findsOneWidget);
+  });
+
+  testWidgets('Início: com trajeto interrompido só o cartão do topo age', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      state: _manager.copyWith(
+        interruptedRoute: RouteSnapshot(
+          meters: 800,
+          activeSeconds: 600,
+          points: 20,
+          pending: 4,
+        ),
+      ),
+      shell: _shell(modules: [_casa], center: 'novo', slot: 'pendencias'),
+    );
+    expect(find.byKey(const ValueKey('trajeto-interrompido')), findsOneWidget);
+    expect(find.byKey(const ValueKey('atalho-trajeto')), findsNothing);
+  });
+
+  test('servidor antigo sem mine nem my_outing continua valendo', () {
+    final antigo = HomeData.fromJson(_home());
+    expect(antigo.today.single.mine, isFalse);
+    expect(antigo.myOuting, isNull);
+    final novo = HomeData.fromJson({
+      ..._home(),
+      'my_outing': {'id': 3, 'time': '', 'place': ''},
+    });
+    expect(novo.myOuting!.subtitle, 'Sua saída');
   });
 
   testWidgets('contador 99+ e sem sino quando não há fonte de pendência', (

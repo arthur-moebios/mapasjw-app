@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/mobile_models.dart';
 import '../state/mobile_app_controller.dart';
@@ -19,6 +20,26 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
   int? _congregationId;
   String _search = '';
 
+  /// Convidar é feito no site (gerar e enviar o convite): abre a página lá.
+  Future<void> _invite(String url) async {
+    final uri = Uri.tryParse(url);
+    var opened = false;
+    if (uri != null) {
+      try {
+        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } on Object {
+        opened = false;
+      }
+    }
+    if (!opened && mounted) {
+      showAppToast(
+        context,
+        'Não consegui abrir o navegador.',
+        tone: AppStatusTone.red,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(mobileAppControllerProvider).requireValue;
@@ -33,6 +54,16 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
 
     return AppPage(
       title: 'Pessoas',
+      actions: [
+        if (app.canManageInvitations && app.invitationsUrl != null)
+          IconButton(
+            key: const ValueKey('acao-convidar'),
+            tooltip: 'Convidar',
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            icon: const Icon(Icons.person_add_alt_1_outlined),
+            onPressed: () => _invite(app.invitationsUrl!),
+          ),
+      ],
       body: congregationId == null
           ? const StateMessage(
               icon: Icons.apartment_outlined,

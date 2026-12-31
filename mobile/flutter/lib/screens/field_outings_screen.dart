@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -800,6 +801,13 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
             icon: AppIcons.lapis,
             onTap: () => Navigator.pop(ctx, 'edit'),
           ),
+          if (calendar.canManage && outing.canRequestReport)
+            AppSheetItem(
+              key: const ValueKey('saida-pedir-dados'),
+              label: 'Pedir dados no WhatsApp',
+              icon: AppIcons.whatsapp,
+              onTap: () => Navigator.pop(ctx, 'report'),
+            ),
           if (outing.situation != 'concluida')
             AppSheetItem(
               label: 'Marcar como concluída',
@@ -1888,6 +1896,8 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
             'pendente',
             month: _monthKey,
           );
+        case 'report':
+          await _requestReport(outing);
         case 'delete':
           final confirm = await AppDialog.confirm(
             context,
@@ -1903,6 +1913,63 @@ class _FieldOutingsScreenState extends ConsumerState<FieldOutingsScreen> {
       }
     } on Object catch (error) {
       if (mounted) _showMessage(_friendlyError(error), isError: true);
+    }
+  }
+
+  /// Pede ao dirigente os dados da saída. Se o pedido já foi enviado, o
+  /// servidor responde 409 e só reenvia depois da confirmação.
+  Future<void> _requestReport(FieldOuting outing, {bool force = false}) async {
+    final controller = ref.read(mobileAppControllerProvider.notifier);
+    final Map<String, dynamic> result;
+    try {
+      result = await controller.requestFieldOutingReport(
+        outing.id,
+        force: force,
+      );
+    } on DioException catch (error) {
+      if (error.response?.statusCode != 409 || force) rethrow;
+      if (!mounted) return;
+      final again = await AppDialog.confirm(
+        context,
+        title: 'Pedido já enviado',
+        message: '${MobileApi.messageForError(error)} Quer enviar de novo?',
+        confirmLabel: 'Enviar de novo',
+      );
+      if (again && mounted) await _requestReport(outing, force: true);
+      return;
+    }
+    if (!mounted) return;
+    switch (result['status']) {
+      case 'fila':
+        _showMessage('Pedido enviado pelo WhatsApp.');
+      case 'links':
+        final links = (result['links'] as List? ?? const []).whereType<Map>();
+        final url = links.isEmpty ? null : links.first['url'] as String?;
+        final uri = url == null ? null : Uri.tryParse(url);
+        var opened = false;
+        if (uri != null) {
+          try {
+            opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+          } on Object {
+            opened = false;
+          }
+        }
+        if (!opened && mounted) {
+          _showMessage('Não consegui abrir o WhatsApp.', isError: true);
+        }
+      default:
+        final texts = (result['copiar'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => '${item['texto'] ?? ''}')
+            .where((text) => text.isNotEmpty)
+            .join('\n\n');
+        await Clipboard.setData(ClipboardData(text: texts));
+        if (mounted) {
+          _showMessage(
+            'O dirigente não tem celular cadastrado. Copiei o texto para '
+            'você enviar.',
+          );
+        }
     }
   }
 
